@@ -1,3 +1,4 @@
+import {withSpecials} from '@/lib/special-fixtures';
 import { NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { bsdMatchStatsSnapshot, fetchBsdMatch, fetchBsdSocketMatches, fetchBsdStats, hasBsdMatchStats, parseBsdMatch } from '@/lib/bsd-api';
@@ -23,7 +24,8 @@ function shortStatus(value: unknown) {
   return 'NS';
 }
 
-export async function GET() {
+export async function GET(request: Request) {
+  const statsOnly = new URL(request.url).searchParams.has("statsOnly");
   try {
     // Include the current round even after result processing marks it complete,
     // but never fall back to an old round that was accidentally left active.
@@ -50,15 +52,16 @@ export async function GET() {
     const visibleWeeks = candidateWeeks.filter((candidate: any) =>
       now < getRoundResultsAvailableAt(candidate.target_date, candidate.target_kickoff_time).getTime() + LIVE_ROUND_RETENTION_MS
     );
-    const week = visibleWeeks.find((candidate: any) => selectedWeekIds.has(candidate.id)) || visibleWeeks[0];
+    const week = visibleWeeks.find((candidate: any) => selectedWeekIds.has(candidate.id) || candidate.special_bets?.some((b:any)=>b.picks.length)) || visibleWeeks[0];
     if (!week) return NextResponse.json({ week: null, matches: [], goals: 0, target: 24 });
-    const weekSelections = (selections || []).filter((selection: any) => selection.week_id === week.id);
+    const baseSelections = (selections || []).filter((selection: any) => selection.week_id === week.id);
 
+    const weekSelections = await withSpecials(week, baseSelections);
     const bsdEventIds = weekSelections
       .map((selection: any) => selection.fixture)
       .filter((fixture: any) => fixture?.data_provider === 'bsd' && fixture.bsd_event_id && canBeLive(fixture.kick_off))
       .map((fixture: any) => Number(fixture.bsd_event_id));
-    const socketMatches: Record<number, any> = await fetchBsdSocketMatches(
+    const socketMatches: Record<number, any> = statsOnly ? {} : await fetchBsdSocketMatches(
       Array.from(new Set<number>(bsdEventIds))
     ).catch(() => ({}));
     const persistedFixtureIds = new Set<number>();
@@ -150,7 +153,7 @@ export async function GET() {
       if (live && finalStats) live = { ...live, ...finalStats };
       const homeScore = live?.homeScore ?? fixture?.home_score ?? 0;
       const awayScore = live?.awayScore ?? fixture?.away_score ?? 0;
-      return { ...selection, fixture: { ...fixture, home_score: homeScore, away_score: awayScore, final_stats: finalStats }, live };
+      return { ...selection, fixture: { ...fixture, home_form: undefined, away_form: undefined, home_score: homeScore, away_score: awayScore, final_stats: finalStats }, live };
     }));
 
     const goals = matches.reduce((sum: number, row: any) =>

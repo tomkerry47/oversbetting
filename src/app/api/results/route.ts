@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { fetchFixtureResults } from '@/lib/football-api';
+import {withSpecials} from '@/lib/special-fixtures';
 import { GOAL_THRESHOLD } from '@/types';
 import { isMissingWeekColumnError, normalizeWeek } from '@/lib/week-compat';
 import { bsdMatchStatsSnapshot, fetchBsdMatch, hasBsdMatchStats } from '@/lib/bsd-api';
@@ -82,7 +83,7 @@ export async function POST(request: NextRequest) {
       .eq('week_id', week.id);
     if (selectionError) throw selectionError;
     const fixtures = Array.from(new Map(
-      (initialSelections || [])
+      (await withSpecials(week,initialSelections || []))
         .map((selection: any) => selection.fixture)
         .filter(Boolean)
         .map((fixture: any) => [fixture.id, fixture])
@@ -128,7 +129,7 @@ export async function POST(request: NextRequest) {
         const live = await fetchBsdMatch(fixture.bsd_event_id);
         const rawStatus = String(live.status || '').toLowerCase().replaceAll('_', '');
         const status = ['finished', 'ft', 'ended'].includes(rawStatus)
-          ? 'FT' : ['postponed', 'cancelled', 'canceled', 'pst'].includes(rawStatus) ? 'PST' : ['inprogress', 'live', '1sthalf', '2ndhalf', 'halftime', 'extratime', 'penalties', 'paused'].includes(rawStatus) ? 'LIVE' : 'NS';
+          ? 'FT' : ['postponed', 'cancelled', 'canceled', 'abandoned', 'pst'].includes(rawStatus) ? 'PST' : ['inprogress', 'live', '1sthalf', '2ndhalf', 'halftime', 'extratime', 'penalties', 'paused'].includes(rawStatus) ? 'LIVE' : 'NS';
         const stats = bsdMatchStatsSnapshot(live);
         const update: Record<string, any> = {
           home_score: live.homeScore, away_score: live.awayScore,
@@ -256,43 +257,51 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Clear existing fines for this week (in case of re-check) then insert new ones
-    {
-      console.log(`[Results] Clearing existing fines and inserting ${fineEntries.length} new fines`);
-      
-      const fineDelete = await supabase
-        .from('fines')
-        .delete()
-        .eq('week_id', week.id)
-        .eq('cleared', false);
-      if (fineDelete.error) throw fineDelete.error;
+    if (week.special_bets?.length) {
+      const {error} = await supabase.rpc('settle_saturday',{round_id:week.id});
+      if(error) throw error;
+      const refreshed=await supabase.from('weeks').select('*').eq('id',week.id).single();
+      if(refreshed.error) throw refreshed.error;
+      week=refreshed.data;
+    } else {
+      // Clear existing fines for this week (in case of re-check) then insert new ones
+      {
+        console.log(`[Results] Clearing existing fines and inserting ${fineEntries.length} new fines`);
 
-      if (fineEntries.length > 0) {
-        const { error: fineError } = await supabase.from('fines').insert(fineEntries);
-        if (fineError) throw fineError;
+        const fineDelete = await supabase
+          .from('fines')
+          .delete()
+          .eq('week_id', week.id)
+          .eq('cleared', false);
+        if (fineDelete.error) throw fineDelete.error;
+
+        if (fineEntries.length > 0) {
+          const { error: fineError } = await supabase.from('fines').insert(fineEntries);
+          if (fineError) throw fineError;
+        }
       }
-    }
 
-    // Mark week as completed if all selections have been processed
-    const allSelections = await supabase
-      .from('selections')
-      .select('result')
-      .eq('week_id', week.id);
-    
-    const hasSelections = allSelections.data && allSelections.data.length > 0;
-    if (allSelections.error) throw allSelections.error;
-    const allProcessed = hasSelections && allSelections.data.every(s => s.result !== 'pending');
-    
-    if (allProcessed) {
-      console.log(`[Results] All selections processed - marking week ${week.id} as completed`);
-      const weekUpdate = await supabase
-        .from('weeks')
-        .update({ status: 'completed' })
-        .eq('id', week.id);
-      if (weekUpdate.error) throw weekUpdate.error;
-      week.status = 'completed'; // Update local object
-    }
+      // Mark week as completed if all selections have been processed
+      const allSelections = await supabase
+        .from('selections')
+        .select('result')
+        .eq('week_id', week.id);
 
+      const hasSelections = allSelections.data && allSelections.data.length > 0;
+      if (allSelections.error) throw allSelections.error;
+      const allProcessed = hasSelections && allSelections.data.every(s => s.result !== 'pending');
+
+      if (allProcessed) {
+        console.log(`[Results] All selections processed - marking week ${week.id} as completed`);
+        const weekUpdate = await supabase
+          .from('weeks')
+          .update({ status: 'completed' })
+          .eq('id', week.id);
+        if (weekUpdate.error) throw weekUpdate.error;
+        week.status = 'completed'; // Update local object
+      }
+
+    }
     // Fetch final state
     const { data: finalSelections } = await supabase
       .from('selections')

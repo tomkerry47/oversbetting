@@ -54,3 +54,16 @@ plan.
 - Fine system (0-0 = £5, 1 goal = £2, both 0-0 = £20)
 - Weekly performance tracking & stats
 - Auto-reset on Sunday
+
+## Special Saturdays
+
+Apply `supabase/migrations/20261211_special_saturdays.sql` before enabling extra markets. Deploy the app and the updated scheduled results script together. Standard Saturdays and existing custom .5 kick-offs continue using the original Over 2.5 flow.
+
+1. On Picks, select a standard Saturday and open **Custom round**. Add Match Result, BTTS Yes or both. The first extra gets .1 and the next gets .2.
+2. Use **Refresh BSD** to load prices and up to ten recent league matches. The venue counts are a subset of those matches. Prices can be entered manually before saving two picks per player. Each fixture can appear once in each accumulator.
+3. Confirm the actual decimal accumulator odds to lock a special bet. This records the price only. Unlocking before kick-off allows edits. Expand a slip to copy it, or copy all bets together.
+4. Live groups picks by fixture. Use History to check results and copy the Saturday summary. Stats defaults to Over 2.5. Special stakes are independent of the History stake calculator.
+
+A wrong result costs £2 for a one-goal margin and £5 for two or more. A draw when backing a team is free. BTTS costs £5 for 0–0 and £2 for a defeat to nil by two or more. Two £5 penalties in one market become £20. The combined limit is £30 per player for that Saturday slot. The settlement function applies Over 2.5 first, then each suffix in order. Postponed and abandoned special legs are void. Explicit AET or PEN scores need regulation-time verification.
+
+Run `node --test tests/*.test.cjs` for the app tests. Run `tests/specials.sql` only in a disposable PostgreSQL database after loading the base schema and migration.

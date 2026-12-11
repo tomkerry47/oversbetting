@@ -100,10 +100,13 @@ export function formatRoundLabel(week: Pick<Week, 'week_number' | 'is_custom'>):
   return `Week ${week.week_number}${week.is_custom ? '.5' : ''}`;
 }
 
-export function getRoundResultsAvailableAt(targetDate: string, kickoffTime: string): Date {
+export function roundKickoff(targetDate: string, kickoffTime: string): Date {
   const normalizedTime = formatKickoffTimeLabel(kickoffTime);
-  const kickoffUtc = fromZonedTime(`${targetDate}T${normalizedTime}:00`, UK_TZ);
-  return addHours(kickoffUtc, 2);
+  return fromZonedTime(`${targetDate}T${normalizedTime}:00`, UK_TZ);
+}
+
+export function getRoundResultsAvailableAt(targetDate: string, kickoffTime: string): Date {
+  return addHours(roundKickoff(targetDate,kickoffTime), 2);
 }
 
 export function canCheckResultsForWeek(week: Pick<Week, 'target_date' | 'target_kickoff_time'>): boolean {

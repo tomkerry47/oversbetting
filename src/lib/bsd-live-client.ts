@@ -46,3 +46,31 @@ export function mergeBsdLiveEvent(current: any, payload: any) {
     awayHitWoodwork: choose(numberValue(event.awayHitWoodwork ?? away.hit_woodwork), current?.awayHitWoodwork),
   };
 }
+
+export function applyScoreFrame(board: any, fixtureId: number, score: any, receivedAt: number) {
+  if (!Number.isInteger(score?.homeScore) || !Number.isInteger(score?.awayScore) ||
+    score.homeScore < 0 || score.awayScore < 0) return board;
+  let changed = false;
+  const matches = board.matches.map((row: any) => {
+    if (row.fixture.id !== fixtureId || row.fixture.data_provider !== 'bsd') return row;
+    changed = true;
+    return {
+      ...row, pushedAt: receivedAt,
+      live: mergeBsdLiveEvent(row.live, score),
+      fixture: {...row.fixture, home_score: score.homeScore, away_score: score.awayScore},
+    };
+  });
+  if (!changed) return board;
+  const goals = matches.reduce((sum: number, row: any) =>
+    sum + Math.min(3, Number(row.fixture.home_score || 0) + Number(row.fixture.away_score || 0)), 0);
+  return {...board, matches, goals, refreshedAt: new Date(receivedAt).toISOString()};
+}
+
+export function scoreStreamIds(matches: any[], now: number) {
+  return Array.from(new Set(matches.filter(row => {
+    const f = row.fixture;
+    const elapsed = now - Date.parse(f.kick_off);
+    return f.data_provider === 'bsd' && f.bsd_event_id && elapsed >= -900000 && elapsed <= 14400000 &&
+      !['FT','PST','CANC','ABD'].includes(f.match_status);
+  }).map(row => Number(row.fixture.id)))).sort((a,b) => a-b).join(',');
+}

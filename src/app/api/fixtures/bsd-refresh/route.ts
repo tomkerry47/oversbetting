@@ -57,7 +57,7 @@ export async function POST(request: NextRequest) {
         home_score: event.home_score ?? old?.home_score ?? null, away_score: event.away_score ?? old?.away_score ?? null,
         bsd_live_websocket: Boolean(event.live_websocket), bsd_websocket_plus: Boolean(event.websocket_plus),
       };
-      if (row.match_status !== 'PST') await enrichBsd(row, event, () => warnings++, cache, deadline);
+      if (row.match_status !== 'PST') await enrichBsd(row, event, () => warnings++, cache, deadline, Boolean(week.special_bets?.length));
       return row;
     });
     const refreshed = rows.filter(Boolean);
@@ -65,6 +65,7 @@ export async function POST(request: NextRequest) {
     for (const row of existing || []) if (!refreshed.some(r => r.bsd_event_id === row.bsd_event_id)) refreshed.push({ ...row });
     rankBsd(refreshed);
     const columns = ['api_fixture_id', 'provider_fixture_id', 'bsd_event_id', 'data_provider', 'week_id', 'home_team', 'away_team', 'home_team_id', 'away_team_id', 'home_team_logo', 'away_team_logo', 'league_id', 'league_name', 'kick_off', 'match_status', 'home_score', 'away_score', 'bsd_live_websocket', 'bsd_websocket_plus', 'home_form', 'away_form', 'home_team_position', 'away_team_position', 'over_25_prediction', 'odds_over_25', 'odds_under_25', 'is_star_pick', 'star_rank', 'star_score', 'insights_updated_at'];
+    if(week.special_bets?.length)columns.push("special_prices");
     const payload = refreshed.map(row => Object.fromEntries(columns.map(k => [k, row[k] ?? null])));
     if (payload.length) {
       const { error } = await supabase.from('fixtures').upsert(payload, { onConflict: 'data_provider,provider_fixture_id' });

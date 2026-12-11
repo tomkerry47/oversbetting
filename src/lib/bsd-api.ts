@@ -223,7 +223,17 @@ export async function fetchBsdScore(eventId: number) {
 // Use the same event snapshots as the match centre. The aggregate live-event
 // list can lag behind goals already delivered through the WebSocket feed.
 export async function fetchBsdRealtimeScores(eventIds: number[]): Promise<Record<number, any>> {
-  const uniqueIds = Array.from(new Set(eventIds));
+  const ids = Array.from(new Set(eventIds));
+  const reused: Record<number, any> = {};
+  // Score and stream requests can share a warm instance. Reuse recent frames
+  // only briefly so a stalled provider connection still gets checked.
+  for (const feed of Array.from(scoreFeeds.values())) {
+    for (const id of ids) {
+      const frame = feed.latest.get(id);
+      if (frame && Date.now() - frame.receivedAt < 8000) reused[id] = frame;
+    }
+  }
+  const uniqueIds = ids.filter(id => !reused[id]);
   const snapshots = await fetchBsdSocketMatches(uniqueIds).catch(() => ({} as Record<number, any>));
   const matches = await Promise.all(uniqueIds.map(async (eventId) => {
     const snapshot = snapshots[eventId] ? parseBsdMatch(snapshots[eventId]) : null;
@@ -231,7 +241,7 @@ export async function fetchBsdRealtimeScores(eventIds: number[]): Promise<Record
     const fallback = await fetchBsdScore(eventId).catch(() => null);
     return [eventId, fallback] as const;
   }));
-  return Object.fromEntries(matches.filter(([, match]) => match !== null));
+  return {...reused,...Object.fromEntries(matches.filter(([, match]) => match !== null))};
 }
 
 export async function fetchBsdLiveEvents() {
@@ -357,4 +367,82 @@ export async function fetchBsdSocketMatches(eventIds: number[]): Promise<Record<
   }
   const results = await Promise.all(batches.map(fetchBsdSocketMatchBatch));
   return Object.assign({}, ...results);
+}
+
+// Reuse each ten-event subscription among viewers on the same server instance.
+type ScoreListener = (eventId: number, score: any) => void;
+type ScoreSubscriber = { send: ScoreListener; close: () => void };
+const scoreFeeds = new Map<string, {
+  socket: WebSocket;
+  listeners: Set<ScoreSubscriber>;
+  latest: Map<number, any>;
+}>();
+
+function joinScoreFeed(ids: number[], listener: ScoreSubscriber) {
+  const key = ids.join(',');
+  let feed = scoreFeeds.get(key);
+  if (!feed) {
+    const socket = new WebSocket('wss://sports.bzzoiro.com/live/football/', ['token', token()], {
+      handshakeTimeout: 6000,
+    });
+    const listeners = new Set<ScoreSubscriber>();
+    const latest = new Map<number, any>();
+    feed = { socket, listeners, latest };
+    scoreFeeds.set(key, feed);
+    const disconnect = () => {
+      if (scoreFeeds.get(key)?.socket !== socket) return;
+      scoreFeeds.delete(key);
+      for (const client of Array.from(listeners)) client.close();
+    };
+    socket.on('error', disconnect);
+    socket.on('close', disconnect);
+    socket.on('open', () => ids.forEach(event_id => socket.send(JSON.stringify({ action: 'subscribe', event_id }))));
+    socket.on('message', raw => {
+      let frame;
+      try { frame = JSON.parse(raw.toString()); } catch { return; }
+      if (frame.type === 'ping') {
+        socket.send(JSON.stringify({ action: 'ping' }));
+        return;
+      }
+      if (!['event', 'subscribed', 'livedata'].includes(frame.type)) return;
+      const event = frame.event || frame.data || frame;
+      const id = Number(frame.event_id || event.event_id || event.id);
+      if (!ids.includes(id)) return;
+      const match = parseBsdMatch(event);
+      if (match.homeScore == null || match.awayScore == null) return;
+      const { homeScore, awayScore, minute, second, clockDisplay, period, injuryTime, status } = match;
+      const previous = latest.get(id);
+      const score = { homeScore, awayScore, minute, second, clockDisplay, period, injuryTime, receivedAt: Date.now(), clockUpdatedAt: Date.now(),
+        status: event.status || event.time?.status || event.match_status ? status : previous?.status };
+      latest.set(id, score);
+      // The client clock ticks locally. Send minute changes, status and every score correction.
+      if (previous && previous.homeScore === homeScore && previous.awayScore === awayScore &&
+        previous.status === score.status && previous.minute === minute && previous.period === period &&
+        previous.injuryTime === injuryTime) return;
+      listeners.forEach(client => client.send(id, score));
+    });
+  }
+  feed.listeners.add(listener);
+  feed.latest.forEach((score,id) => listener.send(id,score));
+  return () => {
+    feed.listeners.delete(listener);
+    if (!feed.listeners.size) {
+      if (scoreFeeds.get(key) === feed) scoreFeeds.delete(key);
+      feed.socket.terminate();
+    }
+  };
+}
+
+export function subscribeBsdScores(eventIds: number[], send: ScoreListener, close: () => void) {
+  const ids = Array.from(new Set(eventIds)).sort((a,b) => a-b);
+  const releases: Array<() => void> = [];
+  const listener = {send,close};
+  const release = () => releases.splice(0).forEach(fn => fn());
+  try {
+    for (let i=0; i<ids.length; i+=10) releases.push(joinScoreFeed(ids.slice(i,i+10),listener));
+  } catch (error) {
+    release();
+    throw error;
+  }
+  return release;
 }

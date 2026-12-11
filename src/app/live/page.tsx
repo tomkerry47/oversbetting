@@ -1,9 +1,10 @@
 'use client';
 
+import {LegList,SaturdayLive,liveDetail} from '@/components/SaturdayLive';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import LiveMatchClock from '@/components/LiveMatchClock';
-import { mergeBsdLiveEvent } from '@/lib/bsd-live-client';
+import { applyScoreFrame, scoreStreamIds, mergeBsdLiveEvent } from '@/lib/bsd-live-client';
 
 async function fetchLiveStage(url: string) {
   const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(60000) });
@@ -40,7 +41,7 @@ function MatchCard({ row }: { row: any }) {
         <div className="min-w-0">
           <div className="mb-1 flex flex-wrap items-center gap-1.5">
             <span className="rounded-full border border-emerald-500/50 bg-emerald-500/15 px-2.5 py-1 text-xs font-bold text-emerald-300">
-              {row.player_name}&apos;s pick
+              {row.legs ? row.legs.length + (row.legs.length===1?' pick':' picks') : row.player_name + '’s pick'}
             </span>
             <span className="text-[10px] uppercase tracking-wide text-slate-400">
               {fixture.league_name}{!isBsd ? ' · 10 min updates' : ''}
@@ -59,11 +60,12 @@ function MatchCard({ row }: { row: any }) {
         <div className="text-right shrink-0">
           <LiveMatchClock live={row.live} fallbackStatus={fixture.match_status} kickOff={fixture.kick_off} className="mb-0.5 block text-xs font-bold text-emerald-400" />
           <div className="text-2xl font-black text-white">{fixture.home_score ?? 0}–{fixture.away_score ?? 0}</div>
-          <div className={goals >= 3 ? 'text-emerald-400 text-xs font-bold' : isLost ? 'text-red-400 text-xs font-bold' : 'text-amber-300 text-xs'}>
+          {!row.legs && <div className={goals >= 3 ? 'text-emerald-400 text-xs font-bold' : isLost ? 'text-red-400 text-xs font-bold' : 'text-amber-300 text-xs'}>
             {goals >= 3 ? 'WON ✓' : isLost ? 'LOST ✕' : `${Math.min(goals, 3)}/3 goals`}
-          </div>
+          </div>}
         </div>
       </div>
+      {row.legs && <LegList row={row}/>}
     </Link>
   );
 }
@@ -77,21 +79,27 @@ export default function LivePage() {
   const [alerts, setAlerts] = useState<LiveAlert[]>([]);
   const [scoresRefreshing, setScoresRefreshing] = useState(false);
   const previousScores = useRef<Record<string, number>>({});
-  const wonFixtures = useRef<Set<string>>(new Set());
-  const hasLoaded = useRef(false);
+  const [visible, setVisible] = useState(true);
+  const [connected, setConnected] = useState(false);
+  const [now, setNow] = useState(Date.now);
+  const lastFrame = useRef(new Map<number, number>());
+  const lastPoll = useRef(0);
+  const lastFallback = useRef(0);
+  const lastBootstrap = useRef(0);
+  const streamIds = scoreStreamIds(data.matches, now);
   const requestInFlight = useRef(false);
   const lastFullRefresh = useRef(0);
   const statsInFlight = useRef(false);
   const loadDetails = useCallback(async (force = false) => {
-    if (statsInFlight.current || (!force && Date.now() - lastFullRefresh.current < 60_000)) return;
+    if (document.hidden || statsInFlight.current || (!force && Date.now() - lastFullRefresh.current < 60_000)) return;
     statsInFlight.current = true;
     setRefreshing(true);
     setRefreshProgress({ percent: 50, message: 'Fetching match stats…' });
     try {
-      const statsBody = await fetchLiveStage('/api/live');
+      const statsBody = await fetchLiveStage('/api/live?statsOnly=1');
       lastFullRefresh.current = Date.now();
       setData((current: any) => {
-        if (!(current.matches || []).length) return statsBody;
+        if (!(current.matches || []).length) return current;
         const statsBySelection = new Map((statsBody.matches || []).map((row: any) => [row.id, row]));
         const matches = (current.matches || []).map((row: any) => {
           const updated: any = statsBySelection.get(row.id);
@@ -118,49 +126,17 @@ export default function LivePage() {
       setRefreshing(false);
     }
   }, []);
-  const load = useCallback(async (forceFull = false, scoreOnly = false) => {
+  const load = useCallback(async (forceFull = false, cached = false, missingIds: number[] = []) => {
     if (requestInFlight.current) return;
     requestInFlight.current = true;
     setScoresRefreshing(true);
     try {
-      const body = await fetchLiveStage('/api/live/scores');
-      const nextScores: Record<string, number> = {};
-      const processedFixtures = new Set<string>();
-      for (const row of body.matches || []) {
-        const fixture = row.fixture;
-        const fixtureId = String(fixture.id);
-        const receivedScore = Number(fixture.home_score || 0) + Number(fixture.away_score || 0);
-        const previous = previousScores.current[fixtureId];
-        const score = row.live || previous == null ? receivedScore : previous;
-        nextScores[fixtureId] = score;
-        if (processedFixtures.has(fixtureId)) continue;
-        processedFixtures.add(fixtureId);
-        const alreadyWon = wonFixtures.current.has(fixtureId) || Number(previous) >= 3;
-        if (hasLoaded.current && !alreadyWon && fixture.data_provider === 'bsd' && previous != null && score > previous) {
-          let scorer = 'Goal scored';
-          let minute = row.live?.minute != null ? `${row.live.minute}′` : 'Live';
-          const alertId = `${fixtureId}-${score}`;
-          setAlerts((current) => current.some((alert) => alert.id === alertId) ? current : [...current, {
-            id: alertId, fixtureId,
-            title: `⚽ ${fixture.home_team} ${fixture.home_score}–${fixture.away_score} ${fixture.away_team}`,
-            detail: `${minute} · ${scorer} · picked by ${row.player_name}`,
-          }]);
-          // Scorer enrichment must never hold up the scoreboard.
-          void (async () => { try {
-            const detailResponse = await fetch(`/api/live/${fixtureId}`, { cache: 'no-store' });
-            const matchDetail = await detailResponse.json();
-            const goals = (matchDetail.live?.keyEvents || []).filter((event: any) => event.type === 'goal');
-            const goal = goals.at(-1);
-            if (goal?.player) scorer = goal.player;
-            if (goal?.minute != null) minute = `${goal.minute}${goal.addedTime ? `+${goal.addedTime}` : ''}′`;
-            setAlerts(current => current.map(alert => alert.id === alertId ? { ...alert, detail: `${minute} · ${scorer} · picked by ${row.player_name}` } : alert));
-          } catch { /* Keep the score alert if incident detail is briefly unavailable. */ } })();
-          window.setTimeout(() => setAlerts((current) => current.filter((alert) => alert.id !== alertId)), 15_000);
-        }
-        if (score >= 3) wonFixtures.current.add(fixtureId);
-      }
-      previousScores.current = nextScores;
-      hasLoaded.current = true;
+      const started = Date.now();
+      const query = cached ? '?cached=1' : missingIds.length ? '?check=' + missingIds.join(',') : '';
+      const body = await fetchLiveStage('/api/live/scores' + query);
+      if (cached) lastBootstrap.current = started;
+      else if (missingIds.length) lastFallback.current = started;
+      else lastPoll.current = started;
       setData((current: any) => {
         if (!current || (current.matches || []).length === 0) return body;
         const currentBySelection = new Map(
@@ -169,7 +145,9 @@ export default function LivePage() {
         const matches = (body.matches || []).map((row: any) => {
           const existing: any = currentBySelection.get(row.id);
           if (!existing) return row;
-          const hasAuthoritativeLiveScore = Boolean(row.live);
+          // Never roll back a frame received while this request was in flight.
+          if (existing.pushedAt >= started || (missingIds.length && !missingIds.includes(row.fixture.id))) return {...existing, legs: row.legs, player_name: row.player_name};
+          const hasAuthoritativeLiveScore = Boolean(row.live) || row.fixture?.match_status==='FT';
           const persistedStatus = String(row.fixture?.match_status || '').toUpperCase();
           const persistedLiveStatus = persistedStatus === 'FT'
             ? 'finished'
@@ -186,7 +164,7 @@ export default function LivePage() {
               away_score: hasAuthoritativeLiveScore ? row.fixture.away_score : existing.fixture.away_score,
             },
             live: hasAuthoritativeLiveScore
-              ? mergeBsdLiveEvent(existing.live, row.live)
+              && row.live ? mergeBsdLiveEvent(existing.live, row.live)
               : existing.live && persistedLiveStatus
                 ? { ...existing.live, status: persistedLiveStatus }
                 : existing.live,
@@ -208,20 +186,111 @@ export default function LivePage() {
       requestInFlight.current = false;
       setScoresRefreshing(false);
       // Detail work has its own lock and never holds up a score request.
-      if (!scoreOnly) void loadDetails(forceFull);
+      void loadDetails(forceFull);
     }
   }, [loadDetails]);
 
   useEffect(() => {
-    load(true);
-    const timer = window.setInterval(() => load(false), 15_000);
-    const refreshWhenVisible = () => { if (document.visibilityState === 'visible') load(false); };
-    document.addEventListener('visibilitychange', refreshWhenVisible);
-    return () => {
-      window.clearInterval(timer);
-      document.removeEventListener('visibilitychange', refreshWhenVisible);
+      const nextScores: Record<string, number> = {};
+      const processedFixtures = new Set<string>();
+      for (const row of data.matches || []) {
+        const fixture = row.fixture;
+        const fixtureId = String(fixture.id);
+        const score = Number(fixture.home_score || 0) + Number(fixture.away_score || 0);
+        const previous = previousScores.current[fixtureId];
+        // The cached first paint may be minutes behind. Baseline on the first live snapshot.
+        if (!row.live && fixture.data_provider === 'bsd' && previous == null && Date.parse(fixture.kick_off) < Date.now()) continue;
+        nextScores[fixtureId] = score;
+        if (processedFixtures.has(fixtureId)) continue;
+        processedFixtures.add(fixtureId);
+        if (previous != null && score < previous) {
+          setAlerts(current => current.filter(alert => alert.fixtureId !== fixtureId));
+        }
+        if (previous != null && score > previous) {
+          let scorer = 'Goal scored';
+          let minute = row.live?.minute != null ? `${row.live.minute}′` : 'Live';
+          const alertId = `${fixtureId}-${score}-${Date.now()}`;
+          setAlerts((current) => current.some((alert) => alert.id === alertId) ? current : [...current, {
+            id: alertId, fixtureId,
+            title: `⚽ ${fixture.home_team} ${fixture.home_score}–${fixture.away_score} ${fixture.away_team}`,
+            detail: `${minute} · ${scorer} · ${row.legs ? liveDetail(row) : 'picked by '+row.player_name}`,
+          }]);
+          // Scorer enrichment must never hold up the scoreboard.
+          if (fixture.data_provider === 'bsd') void (async () => { try {
+            const detailResponse = await fetch(`/api/live/${fixtureId}?goals=1`, { cache: 'no-store' });
+            const matchDetail = await detailResponse.json();
+            const goals = (matchDetail.live?.keyEvents || []).filter((event: any) => event.type === 'goal');
+            const goal = goals.find((g:any) => g.homeScore === fixture.home_score && g.awayScore === fixture.away_score)
+              || (goals.length === score ? goals.at(-1) : null);
+            if (goal?.player) scorer = goal.player;
+            if (goal?.minute != null) minute = `${goal.minute}${goal.addedTime ? `+${goal.addedTime}` : ''}′`;
+            setAlerts(current => current.map(alert => alert.id === alertId ? { ...alert, detail: `${minute} · ${scorer} · ${row.legs ? liveDetail(row) : 'picked by '+row.player_name}` } : alert));
+          } catch { /* Keep the score alert if incident detail is briefly unavailable. */ } })();
+          window.setTimeout(() => setAlerts((current) => current.filter((alert) => alert.id !== alertId)), 15_000);
+        }
+
+      }
+      previousScores.current = nextScores;
+
+  }, [data.matches]);
+
+  useEffect(() => {
+    const visibility = () => {
+      setVisible(!document.hidden);
+      if (!document.hidden) {
+        setNow(Date.now());
+        void load(false);
+      }
     };
+    document.addEventListener('visibilitychange', visibility);
+    setVisible(!document.hidden);
+    if (!document.hidden) void load(true, true);
+    return () => document.removeEventListener('visibilitychange', visibility);
   }, [load]);
+
+  useEffect(() => {
+    if (!visible || !streamIds || typeof EventSource === 'undefined') return;
+    const source = new EventSource('/api/live/stream?fixtures=' + streamIds);
+    source.onmessage = event => {
+      let frame;
+      try { frame = JSON.parse(event.data); } catch { return; }
+      const received = Date.now();
+      lastFrame.current.set(frame.id, received);
+      setConnected(true);
+      setData((current:any) => applyScoreFrame(current, frame.id, frame.score, received));
+    };
+    source.onerror = () => {
+      setConnected(false);
+      lastFrame.current.clear();
+      if (!document.hidden && Date.now() - lastPoll.current > 8000) void load();
+    };
+    return () => {
+      source.close();
+      lastFrame.current.clear();
+      setConnected(false);
+    };
+  }, [visible, streamIds, load]);
+
+  useEffect(() => {
+    if (!visible) return;
+    const ids = streamIds ? streamIds.split(',').map(Number) : [];
+    const check = () => {
+      const time = Date.now();
+      setNow(time);
+      const missing = ids.filter(id => time - (lastFrame.current.get(id) || 0) > 75000);
+      if (time - Math.max(lastPoll.current, lastBootstrap.current) >= 59500) {
+        void load();
+      } else if (missing.length && time - Math.max(lastPoll.current, lastFallback.current) >= 9500) {
+        void load(false, false, missing);
+      }
+    };
+    const fallback = window.setTimeout(check, 3000);
+    const timer = window.setInterval(check, 10000);
+    return () => {
+      window.clearTimeout(fallback);
+      window.clearInterval(timer);
+    };
+  }, [visible, streamIds, load]);
 
   const active = data.matches.filter((row: any) =>
     Number(row.fixture.home_score || 0) + Number(row.fixture.away_score || 0) < 3 && !isFinishedMatch(row)
@@ -256,6 +325,7 @@ export default function LivePage() {
         <div className="flex items-end justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl font-bold text-white">Live picks</h1>
+            {streamIds && <span className="text-xs text-slate-400">{connected ? '● Streaming' : 'Checking scores'}</span>}
             <button
               type="button"
               onClick={() => load(true)}
@@ -267,9 +337,9 @@ export default function LivePage() {
               <span className={scoresRefreshing ? 'animate-spin' : ''}>↻</span>
             </button>
           </div>
-          <div className="text-3xl font-black text-emerald-400">{data.goals || 0}<span className="text-lg text-slate-400">/24</span></div>
+          {!data.week?.special_bets?.length && <div className="text-3xl font-black text-emerald-400">{data.goals || 0}<span className="text-lg text-slate-400">/24</span></div>}
         </div>
-        <div className="mt-3 h-2.5 rounded-full bg-slate-700 overflow-hidden"><div className="h-full bg-emerald-400 transition-all" style={{ width: `${percentage}%` }} /></div>
+        {!data.week?.special_bets?.length && <div className="mt-3 h-2.5 rounded-full bg-slate-700 overflow-hidden"><div className="h-full bg-emerald-400 transition-all" style={{ width: `${percentage}%` }} /></div>}
         {refreshing && <div className="mt-2" role="status" aria-live="polite">
           <div className="flex justify-between gap-2 text-xs text-slate-400"><span>{refreshProgress.message}</span><span>{refreshProgress.percent}%</span></div>
           <div className="mt-1 h-1 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label="Live refresh progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={refreshProgress.percent}>
@@ -278,7 +348,7 @@ export default function LivePage() {
         </div>}
       </section>
       {error && <div className="rounded-xl border border-red-700 bg-red-950/40 p-3 text-sm text-red-200">{error}</div>}
-      {loading ? <div className="text-center text-slate-400 py-12">Loading live matches…</div> : (
+      {loading ? <div className="text-center text-slate-400 py-12">Loading live matches…</div> : data.week?.special_bets?.length ? <SaturdayLive key={data.week.id} week={data.week} rows={data.matches} card={row=><MatchCard row={row}/>}/> : (
         <>
           <section className="space-y-1.5"><h2 className="pb-0.5 text-sm font-bold text-slate-200">In play / waiting ({active.length})</h2>{active.map((row: any) => <MatchCard key={row.id} row={row} />)}</section>
           {lost.length > 0 && <section className="space-y-1.5 pt-2 border-t border-red-900"><h2 className="pb-0.5 text-sm font-bold text-red-400">Lost ({lost.length})</h2>{lost.map((row: any) => <MatchCard key={row.id} row={row} />)}</section>}

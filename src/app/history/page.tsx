@@ -1,4 +1,6 @@
 'use client';
+import {payout} from '@/lib/specials';
+import {BetSlips} from '@/components/SpecialSaturday';
 
 import { useState, useEffect } from 'react';
 import { Week, Selection, Fine, PLAYERS } from '@/types';
@@ -209,11 +211,12 @@ export default function HistoryPage() {
   const unpricedWinners = weeks.filter((week) => week.unpriced_winner).length;
   const parsedStake = Number(stakeInput);
   const stake = Number.isFinite(parsedStake) && parsedStake > 0 ? parsedStake : DEFAULT_BET_STAKE;
-  const totalStaked = settledBets * stake;
+  const extras = weeks.flatMap(w => w.special_bets || []).filter(b => payout(b).settled && payout(b).amount !== null);
+  const totalStaked = settledBets * stake + extras.reduce((n,b)=>n+b.stake,0);
   const totalReturn = weeks.reduce((total, week) => {
     if (!week.group_bet_settled || week.total_return <= 0 || week.stake_amount <= 0) return total;
     return total + (week.total_return / week.stake_amount) * stake;
-  }, 0);
+  }, extras.reduce((n,b)=>n+payout(b).amount!,0));
   const totalProfitLoss = Number((totalReturn - totalStaked).toFixed(2));
 
   const updateStake = (value: string) => {
@@ -242,7 +245,7 @@ export default function HistoryPage() {
           <div>
             <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Group bets profit / loss</p>
             <p className="mt-0.5 text-[10px] text-slate-500">
-              Based on {settledBets} settled group bet{settledBets === 1 ? '' : 's'}; one £{stake.toLocaleString('en-GB', { maximumFractionDigits: 2 })} accumulator per round.
+              Based on {settledBets} settled O2.5 bets at £{stake} each{extras.length > 0 && ' and '+extras.length+' settled specials at their saved stakes'}.
               {unpricedWinners > 0 && ` ${unpricedWinners} winning round${unpricedWinners === 1 ? '' : 's'} excluded because odds were unavailable.`}
             </p>
           </div>
@@ -299,6 +302,7 @@ export default function HistoryPage() {
                     <div className="min-w-0">
                       <h3 className="text-base font-semibold text-white">
                         {formatRoundLabel(week)}
+                        {week.special_bets?.map(b=><span key={b.market} className="ml-2 text-xs text-sky-300">.{b.suffix} {b.market}</span>)}
                         {week.status === 'active' && (
                           <span className="text-xs text-emerald-400 ml-2">● Active</span>
                         )}
@@ -366,6 +370,7 @@ export default function HistoryPage() {
 
                 {isExpanded && data && (
                   <div className="mt-3 pt-3 border-t border-slate-700 space-y-2">
+                    {!!week.special_bets?.length && <BetSlips week={week} selections={data.selections} fines={data.fines}/>}
                     {PLAYERS.map((player) => {
                       const playerSelections = data.selections.filter(
                         (s) => s.player_name === player
@@ -374,7 +379,7 @@ export default function HistoryPage() {
                         (f) => f.player_name === player
                       );
 
-                      if (playerSelections.length === 0) return null;
+                      if (!playerSelections.length && !playerFines.length) return null;
 
                       return (
                         <div
@@ -459,14 +464,14 @@ export default function HistoryPage() {
                       );
                     })}
 
-                    {data.selections.length === 0 && (
+                    {!week.special_bets?.some(b=>b.picks.length) && data.selections.length === 0 && (
                       <p className="text-slate-500 text-xs text-center py-1">
                         No picks recorded for this round yet.
                       </p>
                     )}
                     
                     {/* Check Results Button - at bottom, subtle for completed weeks */}
-                    {data.selections.length > 0 && (
+                    {(week.special_bets?.some(b=>b.picks.length) || data.selections.length > 0) && (
                       <button
                         onClick={(e) => handleCheckResults(week.id, e)}
                         disabled={checkingResults === week.id}

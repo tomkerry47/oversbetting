@@ -28,6 +28,8 @@ export const LEAGUE_IDS = {
 export const GOAL_THRESHOLD = 2; // "over 2.5 goals" = 3+ total
 
 export interface Week {
+  special_bets?: import('../lib/specials').Bet[];
+  special_version?: number;
   id: number;
   week_number: number;
   season: string;
@@ -42,6 +44,7 @@ export interface Week {
 }
 
 export interface Fixture {
+  special_prices?: Partial<Record<import('../lib/specials').Choice, number>>;
   id: number;
   api_fixture_id: number;
   data_provider: 'bsd' | 'sofascore';

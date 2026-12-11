@@ -1,4 +1,5 @@
 'use client';
+import SpecialSaturday from '@/components/SpecialSaturday';
 
 import { useState, useEffect, useCallback } from 'react';
 import FixtureSelector from '@/components/FixtureSelector';
@@ -508,7 +509,7 @@ export default function HomePage() {
             {isCustomRound ? 'Custom' : 'Sat'} {roundDateLabel} • {roundKickoffLabel} KOs
           </p>
           <p className="text-emerald-400 text-xs">
-            {fixtures.length} fixture{fixtures.length !== 1 ? 's' : ''} • Over 2.5 goals to win 💰
+            {fixtures.length} fixture{fixtures.length !== 1 ? 's' : ''} • {week?.special_bets?.length ? 'Special Saturday' : 'Over 2.5 goals to win 💰'}
           </p>
           <div className="pt-1">
             <button
@@ -560,7 +561,7 @@ export default function HomePage() {
                 </button>
               </div>
               <p className="mt-2 text-[11px] text-slate-500">
-                Create a quieter midweek round without leaving the main flow.
+                Use this for a separate Over 2.5 kick-off. {!isCustomRound && 'For Result or BTTS, use Special Saturday below.'}
               </p>
             </div>
           )}
@@ -580,6 +581,7 @@ export default function HomePage() {
         </div>
       </div>
 
+      {week && <SpecialSaturday key={week.id} week={week} fixtures={fixtures} selections={selections} update={setWeek} menu={showCustomRoundMenu}>
       {/* Selections Display */}
       {week && <SelectionsDisplay selections={selections} week={week} />}
 
@@ -595,7 +597,8 @@ export default function HomePage() {
       )}
 
       {/* Weekly Reset */}
-      {allPlayersPicked && week && <WeeklyReset weekId={week.id} onReset={() => fetchData(activeQuery)} />}
+      {allPlayersPicked && week && !week.special_bets?.length && <WeeklyReset weekId={week.id} onReset={() => fetchData(activeQuery)} />}
+      </SpecialSaturday>}
     </div>
   );
 }

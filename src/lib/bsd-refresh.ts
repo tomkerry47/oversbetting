@@ -55,7 +55,7 @@ function findNumber(node: any, keys: string[]): number | null {
   for (const v of Object.values(node)) { const n = findNumber(v, keys); if (n !== null) return n; }
   return null;
 }
-export async function enrichBsd(row: any, event: any, warning: () => void, cache: Map<string, Promise<any>>, deadline = Infinity) {
+export async function enrichBsd(row: any, event: any, warning: () => void, cache: Map<string, Promise<any>>, deadline = Infinity, special=false) {
   const cached = (key: string, call: () => Promise<any>) => {
     if (!cache.has(key)) cache.set(key, call());
     return cache.get(key)!;
@@ -85,8 +85,8 @@ export async function enrichBsd(row: any, event: any, warning: () => void, cache
     const team = row[`${side}_team_id`];
     if (!team) return;
     const p = await cached(`form:${team}:${row.league_id}:${date}`, () => bsdRequest('/events/', { team_id: team, league_id: row.league_id, status: 'finished', date_to: date, limit: 10, offset: 0 }, 10000));
-    row[`${side}_form`] = list(p).filter(e => Number(e.league_id) === Number(row.league_id) && [Number(e.home_team_id), Number(e.away_team_id)].includes(Number(team)) && new Date(e.event_date).getTime() < new Date(row.kick_off).getTime())
-      .sort((a, b) => String(b.event_date).localeCompare(String(a.event_date))).slice(0, 5).map(e => {
+    row[`${side}_form`] = list(p).filter(e => e.home_score!=null && e.away_score!=null && Number(e.league_id) === Number(row.league_id) && [Number(e.home_team_id), Number(e.away_team_id)].includes(Number(team)) && new Date(e.event_date).getTime() < new Date(row.kick_off).getTime())
+      .sort((a, b) => String(b.event_date).localeCompare(String(a.event_date))).slice(0, special ? 10 : 5).map(e => {
         const home = Number(e.home_team_id) === Number(team);
         const hs = Number(e.home_score || 0), as = Number(e.away_score || 0);
         const diff = home ? hs - as : as - hs;
@@ -103,7 +103,17 @@ export async function enrichBsd(row: any, event: any, warning: () => void, cache
     row._expected_total_goals = home !== null && away !== null ? home + away : null;
   });
   await attempt('odds', async () => {
-    const odds = list(await bsdRequest('/odds/', { event_id: row.bsd_event_id, market: 'over_under_25', limit: 100 }, 10000));
+    const all = list(await bsdRequest('/odds/', { event_id: row.bsd_event_id, ...(special?{}:{market:'over_under_25'}), limit: 100 }, 10000));
+    if(special){
+      const prices:Record<string,number>={};
+      for(const key of ['Home','Away','Draw','Yes']){
+        const lines=all.filter(o=>o.market===(key==='Yes'?'btts':'1x2') && String(o.outcome).toLowerCase()===key.toLowerCase());
+        const price=Number((lines.find(o=>o.bookmaker_slug==='consensus')||lines[0])?.decimal_odds);
+        if(Number.isFinite(price)&&price>1)prices[key]=price;
+      }
+      if(Object.keys(prices).length)row.special_prices=prices;
+    }
+    const odds=special?all.filter(o=>o.market==='over_under_25'):all;
     const consensus = odds.filter(o => o.bookmaker_slug === 'consensus');
     const selected = consensus.length ? consensus : odds;
     for (const outcome of ['over', 'under']) {
@@ -122,7 +132,7 @@ export function rankBsd(rows: any[]) {
     const probability = Math.max(0, Math.min(1, Number(row.over_25_prediction) / (Number(row.over_25_prediction) > 1 ? 100 : 1)));
     const components: [number, number][] = [[0.55, probability]];
     if (row._expected_total_goals != null) components.push([0.15, poisson(row._expected_total_goals)]);
-    const totals = [...(row.home_form || []), ...(row.away_form || [])].filter(f => typeof f.homeScore === 'number' && typeof f.awayScore === 'number').map(f => f.homeScore + f.awayScore);
+    const totals = [...(row.home_form || []).slice(0,5), ...(row.away_form || []).slice(0,5)].filter(f => typeof f.homeScore === 'number' && typeof f.awayScore === 'number').map(f => f.homeScore + f.awayScore);
     if (totals.length) {
       components.push([0.10, poisson(totals.reduce((a, b) => a + b, 0) / totals.length)]);
       components.push([0.10, totals.filter(t => t > 2.5).length / totals.length]);

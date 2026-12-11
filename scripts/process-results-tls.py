@@ -189,6 +189,8 @@ def fetch_bsd_final_stats(event_id: int) -> Optional[Dict[str, Any]]:
 
 def bsd_status_short(value: Any) -> str:
     status = str(value or "").lower().replace("_", "")
+    if status in {"postponed", "cancelled", "canceled", "abandoned", "pst"}:
+        return "PST"
     if status in {"finished", "ft", "ended"}:
         return "FT"
     if status in {"inprogress", "live", "halftime", "paused"}:
@@ -275,12 +277,14 @@ def main() -> int:
     )
 
     selections = db.get("selections", {"week_id": f"eq.{week_id}", "select": "*"})
-    if not selections:
+    specials = week.get("special_bets") or []
+    extra_ids = {int(p["id"]) for bet in specials for p in bet["picks"]}
+    if not selections and not extra_ids:
         print("[Results] No selections to process")
         return 0
     print(f"[Results] Found {len(selections)} selections")
 
-    selected_fixture_ids = sorted({int(sel["fixture_id"]) for sel in selections if sel.get("fixture_id") is not None})
+    selected_fixture_ids = sorted({int(sel["fixture_id"]) for sel in selections if sel.get("fixture_id") is not None} | extra_ids)
     if not selected_fixture_ids:
         print("[Results] No fixture ids found in selections")
         return 0
@@ -404,6 +408,12 @@ def main() -> int:
                     "fixture_id": fixture_ids[0],
                 }
             )
+
+    if specials:
+        response = db.session.post(f"{db.base_url}/rest/v1/rpc/settle_saturday",
+                                   json={"round_id": week_id}, timeout=45)
+        response.raise_for_status()
+        return 0
 
     # Replace outstanding fines for this week with newly computed fines
     db.delete("fines", {"week_id": f"eq.{week_id}", "cleared": "eq.false"})

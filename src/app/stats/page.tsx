@@ -2,11 +2,14 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { PlayerStats, TeamChoiceStats, PLAYERS, MAX_SELECTIONS_PER_PLAYER } from '@/types';
+import MarketStats from '@/components/MarketStats';
+import {Bet} from '@/lib/specials';
 import { formatKickoffTimeLabel, formatRoundLabel } from '@/lib/utils';
 
-interface WeeklyBreakdown {
+export interface WeeklyBreakdown {
   week: {
     id: number;
+    special_bets?:Bet[];
     week_number: number;
     target_date: string;
     target_kickoff_time: string;
@@ -67,6 +70,7 @@ function TeamChoices({ title, choices, outcome }: {
 }
 
 export default function StatsPage() {
+  const [market,setMarket]=useState("O2.5");
   const [stats, setStats] = useState<PlayerStats[]>([]);
   const [weeklyBreakdown, setWeeklyBreakdown] = useState<WeeklyBreakdown[]>([]);
   const [teamChoices, setTeamChoices] = useState<{ won: TeamChoiceStats[]; lost: TeamChoiceStats[] }>({ won: [], lost: [] });
@@ -261,7 +265,7 @@ export default function StatsPage() {
         <div className="flex items-center justify-between mb-3">
           <div>
             <h1 className="text-xl font-bold text-white">📊 Player Stats</h1>
-            <p className="text-slate-400 text-xs mt-1">Performance across all weeks</p>
+            <p className="text-slate-400 text-xs mt-1">{market} · Player performance</p>
           </div>
           <button
             onClick={() => {
@@ -310,6 +314,8 @@ export default function StatsPage() {
         </div>
       </div>
 
+      {weeklyBreakdown.some(r=>r.week.special_bets?.length) && <div className="flex gap-2">{['O2.5','Result','BTTS','All'].map(m=><button key={m} className={'rounded-lg py-2 text-xs flex-1 '+(market===m?'bg-emerald-500':'bg-slate-700')} onClick={()=>setMarket(m)}>{m}</button>)}</div>}
+      {market!=='O2.5'?<MarketStats rows={weeklyBreakdown} market={market} days={timeFilter}/>:<>
       {insights.length > 0 && (
         <div className="card">
           <div className="flex items-center justify-between mb-3">
@@ -564,6 +570,7 @@ export default function StatsPage() {
           </p>
         </div>
       )}
+      </>}
     </div>
   );
 }
