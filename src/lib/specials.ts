@@ -105,3 +105,61 @@ export function progress(p: PickLeg, f: Fixture, liveStatus?: string) {
   if (p.choice === 'Over 2.5') return 'Need ' + (3 - h - a) + ' more';
   return p.choice === 'Draw' ? 'Need a draw' : 'Need ' + label(p) + ' to lead';
 }
+
+// Rank one outcome per fixture. These scores order the shortlist, not calibrated probabilities.
+export function topSpecialPicks(fixtures: Fixture[], market: Market) {
+  const outcomes = choices(market);
+  const recent = (form: Fixture['home_form']) =>
+    (form || []).filter((g) => Number.isFinite(g.homeScore) && Number.isFinite(g.awayScore)).slice(0, 10);
+  const ranked = fixtures.flatMap((fixture) => {
+    const home = recent(fixture.home_form);
+    const away = recent(fixture.away_form);
+    const prices = outcomes.map((choice) => toDecimalOdds(fixture.special_prices?.[choice]));
+    const priced = prices.every((price) => price !== null);
+    const haveForm = home.length >= 3 && away.length >= 3;
+    if (!priced && !haveForm) return [];
+    const total = market === 'BTTS' ? 1 : prices.reduce<number>((sum, p) => sum + (p ? 1 / p : 0), 0);
+    const candidates = outcomes
+      .map((choice, index) => {
+        const price = prices[index];
+        const implied = priced && price ? 1 / price / total : null;
+        // Reverse the opponent's result when assessing a home or away win.
+        const rate = (games: typeof home, side: 'Home' | 'Away') => {
+          const hits = games.filter((g) =>
+            choice === 'Yes'
+              ? g.homeScore > 0 && g.awayScore > 0
+              : g.result === (choice === 'Draw' ? 'D' : choice === side ? 'W' : 'L'),
+          ).length;
+          // Smooth short form runs towards an even split between outcomes.
+          const alternatives = market === 'BTTS' ? 2 : 3;
+          return (hits + 4 / alternatives) / (games.length + 4);
+        };
+        const form = (rate(home, 'Home') + rate(away, 'Away')) / 2;
+        const score = implied === null ? form : haveForm ? 0.65 * implied + 0.35 * form : implied;
+        return { fixture, choice, price, score };
+      })
+      .sort((a, b) => b.score - a.score);
+    // Avoid recommending an arbitrary side where the best outcomes are tied.
+    return candidates[0].score === candidates[1]?.score ? [] : [candidates[0]];
+  });
+  return ranked
+    .sort((a, b) => b.score - a.score || a.fixture.id - b.fixture.id)
+    .slice(0, 5)
+    .map((pick, index) => ({ ...pick, rank: index + 1 }));
+}
+export type SpecialStars = Map<number, ReturnType<typeof topSpecialPicks>[number]>;
+
+export function fixturePrice(fixture: Pick<Fixture, 'special_prices'>, choice: Choice) {
+  return toDecimalOdds(fixture.special_prices?.[choice]);
+}
+
+export function refreshBetPrices(bet: Bet, fixtures: Pick<Fixture, 'id' | 'special_prices'>[]) {
+  if (bet.placed) return bet;
+  return {
+    ...bet,
+    picks: bet.picks.map((p) => {
+      const fixture = fixtures.find((f) => f.id === p.id);
+      return fixture ? { ...p, price: fixturePrice(fixture, p.choice) } : p;
+    }),
+  };
+}

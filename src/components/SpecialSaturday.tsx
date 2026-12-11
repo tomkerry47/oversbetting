@@ -1,7 +1,7 @@
 'use client';
-import { useState, ReactNode } from 'react';
+import { useMemo, useState, ReactNode } from 'react';
 import { Week, Selection, Fixture, PLAYERS, Fine } from '@/types';
-import { Bet, Market, overs, slip, payout, title } from '@/lib/specials';
+import { topSpecialPicks, Bet, Market, overs, slip, payout, title } from '@/lib/specials';
 import FixtureSelector from './FixtureSelector';
 import SelectionsDisplay from './SelectionsDisplay';
 import { roundKickoff } from '@/lib/utils';
@@ -29,14 +29,23 @@ function Copy({ text, children }: { text: string; children: ReactNode }) {
     </button>
   );
 }
-export function BetSlips({ week, selections, fines }: { week: Week; selections: Selection[]; fines?: Fine[] }) {
+export function BetSlips({
+  week,
+  selections,
+  fines,
+}: {
+  week: Week;
+  selections: Selection[];
+  fines?: Fine[];
+}) {
   const bets = [overs(selections), ...(week.special_bets || [])].filter((b) => b.picks.length);
   const all = bets.map((b) => slip(week, b)).join('\n\n');
   const finished = bets.every((b) => payout(b).settled && payout(b).amount != null);
   const total = bets.reduce((n, b) => n + b.stake, 0);
   const returns = bets.reduce((n, b) => n + (payout(b).amount || 0), 0);
   const awards = PLAYERS.filter(
-    (player) => bets.flatMap((b) => b.picks).filter((p) => p.player === player && p.result === 'won').length === 6,
+    (player) =>
+      bets.flatMap((b) => b.picks).filter((p) => p.player === player && p.result === 'won').length === 6,
   );
   const scores = PLAYERS.map((player) => {
     const picks = bets
@@ -81,8 +90,16 @@ export function BetSlips({ week, selections, fines }: { week: Week; selections: 
     </section>
   );
 }
-function BetControls({ bet, save, busy }: { bet: Bet; save: (data: object) => Promise<void>; busy: boolean }) {
-  const [odds, setOdds] = useState('');
+function BetControls({
+  bet,
+  save,
+  busy,
+}: {
+  bet: Bet;
+  save: (data: object) => Promise<void>;
+  busy: boolean;
+}) {
+  const odds = payout(bet).odds;
   return (
     <details className="text-xs text-slate-400">
       <summary className="cursor-pointer mb-2">
@@ -99,20 +116,8 @@ function BetControls({ bet, save, busy }: { bet: Bet; save: (data: object) => Pr
             </>
           ) : (
             <>
-              <input
-                aria-label="Actual accumulator odds"
-                className={input + ' w-32'}
-                placeholder="Actual odds"
-                type="number"
-                step=".01"
-                value={odds}
-                onChange={(e) => setOdds(e.target.value)}
-              />
-              <button
-                className={button}
-                disabled={busy || Number(odds) <= 1}
-                onClick={() => save({ action: 'place', odds: Number(odds) })}
-              >
+              <span>{odds ? 'Combined odds · ' + odds.toFixed(2) : 'Odds unavailable · Refresh BSD'}</span>
+              <button className={button} disabled={busy || !odds} onClick={() => save({ action: 'place' })}>
                 Confirm placed · {bet.picks.length} legs
               </button>
             </>
@@ -150,6 +155,11 @@ export default function SpecialSaturday({
   const [error, report] = useState('');
   const bets = week.special_bets || [];
   const bet = bets.find((b) => b.market === active);
+  const stars = useMemo(() => {
+    const market = bet?.market;
+    const picks = market && market !== 'O2.5' ? topSpecialPicks(fixtures, market) : [];
+    return new Map(picks.map((p) => [p.fixture.id, p]));
+  }, [fixtures, bet?.market]);
   const specialSelections: Selection[] = (bet?.picks || []).map((p) => ({
     id: p.id,
     fixture_id: p.id,
@@ -161,7 +171,8 @@ export default function SpecialSaturday({
     total_goals: null,
   }));
   const open =
-    week.status === 'active' && Date.now() < roundKickoff(week.target_date, week.target_kickoff_time).getTime();
+    week.status === 'active' &&
+    Date.now() < roundKickoff(week.target_date, week.target_kickoff_time).getTime();
   async function save(data: object) {
     working(true);
     report('');
@@ -195,7 +206,7 @@ export default function SpecialSaturday({
         <section className="card space-y-3 text-sm">
           <h2 className="font-bold">Special Saturday · Week {week.week_number}</h2>
           <p className="text-xs text-slate-400">
-            Add separate bets to this Saturday. Two picks per player, £30 maximum fines per player across all bets.
+            Add separate bets to this Saturday. Two picks per player. Fines add up across all bets.
           </p>
           <div className="flex gap-4">
             {(['Result', 'BTTS'] as Market[])
@@ -205,7 +216,9 @@ export default function SpecialSaturday({
                   <input
                     type="checkbox"
                     checked={markets.includes(m)}
-                    onChange={(e) => choose(e.target.checked ? [...markets, m] : markets.filter((x) => x !== m))}
+                    onChange={(e) =>
+                      choose(e.target.checked ? [...markets, m] : markets.filter((x) => x !== m))
+                    }
                   />{' '}
                   {m === 'BTTS' ? 'BTTS Yes' : 'Match result'}
                 </label>
@@ -274,24 +287,58 @@ export default function SpecialSaturday({
             )}
           </div>
           <details className="text-xs text-slate-300">
-            <summary className="cursor-pointer">Fine rules · £30 Saturday cap</summary>
+            <summary className="cursor-pointer">Fine rules · No cap</summary>
             <p>Result — wrong by one goal £2, two or more £5. A backed team drawing is free.</p>
-            <p>BTTS — 0–0 £5, 2–0 or worse to nil £2. Two £5 fines in one bet become £20. Void picks are free.</p>
+            <p>
+              BTTS — 0–0 £5, 2–0 or worse to nil £2. Two £5 fines in one bet become £20. Void picks are free.
+            </p>
           </details>
         </section>
       )}
       {bet ? (
         <>
-          <SelectionsDisplay week={week} selections={specialSelections} bet={bet} key={bet.market} />
+          <details className="card text-xs text-slate-300" key={'stars-' + bet.market}>
+            <summary className="cursor-pointer font-semibold text-amber-300">
+              ⭐ Top {bet.market} picks · {stars.size}/5
+            </summary>
+            <ol className="mt-2 divide-y divide-slate-700">
+              {Array.from(stars.values()).map(({ fixture, choice, price, rank }) => (
+                <li key={fixture.id} className="flex items-center gap-2 py-2">
+                  <span className="font-bold text-amber-300">#{rank}</span>
+                  <span className="min-w-0 flex-1">
+                    {fixture.home_team} v {fixture.away_team}
+                    <span className="block text-[10px] text-slate-400">{fixture.league_name}</span>
+                  </span>
+                  <span className="shrink-0 font-semibold text-white">
+                    {choice === 'Yes' ? 'BTTS Yes' : choice}
+                    {price && ' · ' + price.toFixed(2)}
+                  </span>
+                </li>
+              ))}
+            </ol>
+            <p className="mt-2 text-slate-400">
+              Ranked by saved odds and recent form when available. Use Refresh BSD to update.
+            </p>
+          </details>
+          <SelectionsDisplay
+            stars={stars}
+            week={week}
+            selections={specialSelections}
+            bet={bet}
+            key={bet.market}
+          />
           {open && !bet.placed ? (
             <FixtureSelector
               key={bet.market + week.special_version}
               weekId={week.id}
               fixtures={fixtures}
               existingSelections={Object.fromEntries(
-                PLAYERS.map((player) => [player, bet.picks.filter((p) => p.player === player).map((p) => p.id)]),
+                PLAYERS.map((player) => [
+                  player,
+                  bet.picks.filter((p) => p.player === player).map((p) => p.id),
+                ]),
               )}
-              special={{ bet, save, busy }}
+              special={{ stars, bet, save, busy }}
             />
           ) : (
             <p>Picks locked</p>

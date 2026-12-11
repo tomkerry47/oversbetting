@@ -1,5 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
+import { Bet, refreshBetPrices } from '@/lib/specials';
+import { roundKickoff } from '@/lib/utils';
 import { bsdRequest } from '@/lib/bsd-api';
 import { bsdPages, bsdStatus, canonicalBsdLeague, enrichBsd, inRound, mapConcurrent, rankBsd } from '@/lib/bsd-refresh';
 
@@ -70,6 +72,16 @@ export async function POST(request: NextRequest) {
     if (payload.length) {
       const { error } = await supabase.from('fixtures').upsert(payload, { onConflict: 'data_provider,provider_fixture_id' });
       if (error) throw new Error(error.message);
+    }
+    // Refresh unlocked slips from the same saved prices as the fixture cards.
+    if (week.special_bets?.length && week.status === 'active' && Date.now() < roundKickoff(date,kickoff).getTime()) {
+      const bets = week.special_bets.map((bet: Bet) => refreshBetPrices(bet, refreshed));
+      if (JSON.stringify(bets) !== JSON.stringify(week.special_bets)) {
+        const saved = await supabase.from('weeks').update({special_bets:bets, special_version:week.special_version+1})
+          .eq('id', week.id).eq('status','active').eq('special_version',week.special_version).select('id').maybeSingle();
+        if (saved.error) throw saved.error;
+        if (!saved.data) warnings++;
+      }
     }
     const postponed = refreshed.filter(r => r.match_status === 'PST').length;
     const added = refreshed.filter(r => !byId.has(r.bsd_event_id)).length;

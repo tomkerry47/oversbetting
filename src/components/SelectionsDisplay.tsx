@@ -1,7 +1,7 @@
 'use client';
 
 import { MAX_SELECTIONS_PER_PLAYER, Selection, PLAYERS, Week } from '@/types';
-import { Bet, Market, label, line, payout, slip } from '@/lib/specials';
+import { Bet, Market, SpecialStars, label, line, payout, slip } from '@/lib/specials';
 import { formatSelectionsForCopy } from '@/lib/utils';
 import { calculateAverageOver25Odds, calculateGroupBet, DEFAULT_BET_STAKE } from '@/lib/odds';
 import { FixtureDetails, FixtureInsights, predictionFor } from '@/components/FixtureSelector';
@@ -10,11 +10,12 @@ import { createPortal } from 'react-dom';
 
 interface SelectionsDisplayProps {
   bet?: Bet;
+  stars?: SpecialStars;
   selections: Selection[];
   week: Week;
 }
 
-export default function SelectionsDisplay({ selections, week, bet }: SelectionsDisplayProps) {
+export default function SelectionsDisplay({ selections, week, bet, stars }: SelectionsDisplayProps) {
   const [copied, setCopied] = useState(false);
   const [activeSelection, setActiveSelection] = useState<Selection | null>(null);
   const [details, setDetails] = useState<FixtureDetails | null>(null);
@@ -173,7 +174,7 @@ export default function SelectionsDisplay({ selections, week, bet }: SelectionsD
                   >
                     <div className="min-w-0 text-xs">
                       <div className="flex items-start gap-1.5 font-semibold leading-snug text-white">
-                        {!bet && sel.fixture?.is_star_pick && <span className="shrink-0" title="Top pick">⭐</span>}
+                        {(leg ? stars?.get(leg.id)?.choice === leg.choice : sel.fixture?.is_star_pick) && <span className="shrink-0" title="Top pick">⭐</span>}
                         <span className="break-words">{sel.fixture?.home_team ?? leg?.home}</span>
                       </div>
                       <div className="mt-0.5 pl-0 font-medium leading-snug text-slate-200">

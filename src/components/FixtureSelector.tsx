@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Fixture, PlayerName, PLAYERS, MAX_SELECTIONS_PER_PLAYER } from '@/types';
 
-import { Bet, Choice, Market, choices } from '@/lib/specials';
+import { Bet, Choice, Market, choices, SpecialStars } from '@/lib/specials';
 
 type Form = NonNullable<Fixture['home_form']>;
 function formStats(form: Form | null, home: boolean) {
@@ -19,7 +19,7 @@ function formStats(form: Form | null, home: boolean) {
 }
 
 interface FixtureSelectorProps {
-  special?: { bet: Bet; save: (data: object) => Promise<void>; busy: boolean };
+  special?: { stars: SpecialStars; bet: Bet; save: (data: object) => Promise<void>; busy: boolean };
   fixtures: Fixture[];
   weekId: number;
   existingSelections: Record<string, number[]>;
@@ -202,24 +202,12 @@ export default function FixtureSelector({
   };
 
   const market = special?.bet.market as Market | undefined;
-  const [draft,setDraft] = useState<Record<number,{choice?:Choice;price:number|null}>>({});
-  const [query, search] = useState('');
-  const [sort, setSort] = useState('');
-  const score = (f: Fixture) => {
-    const h = formStats(f.home_form, true),
-      a = formStats(f.away_form, false);
-    if (sort === 'BTTS') return (h.both + a.both) / (h.games.length + a.games.length || 1);
-    if (sort === 'Draw') return (h.count('D') + a.count('D')) / (h.games.length + a.games.length || 1);
-    const team = sort === 'Home' ? h : a;
-    return team.count('W') / (team.games.length || 1);
-  };
-  const available = fixtures.filter(f=>!query || (f.home_team+' '+f.away_team+' '+f.league_name).toLowerCase().includes(query.toLowerCase()));
-  if (sort) available.sort((a,b)=>score(b)-score(a));
+  const [draft,setDraft] = useState<Record<number,Choice | undefined>>({});
   const ready = selectedFixtures.length === MAX_SELECTIONS_PER_PLAYER &&
-    (!market || selectedFixtures.every(id=>draft[id]?.choice));
+    (!market || selectedFixtures.every(id=>draft[id]));
 
   // Group fixtures by league
-  const groupedFixtures = available.reduce<Record<string, Fixture[]>>((acc, f) => {
+  const groupedFixtures = fixtures.reduce<Record<string, Fixture[]>>((acc, f) => {
     if (!acc[f.league_name]) acc[f.league_name] = [];
     acc[f.league_name].push(f);
     return acc;
@@ -351,8 +339,7 @@ export default function FixtureSelector({
 
     if (market && !selectedFixtures.includes(fixtureId)) {
       const choice = market === 'BTTS' ? 'Yes' : undefined;
-      const fixture = fixtures.find(f=>f.id===fixtureId);
-      setDraft(prev=>({...prev,[fixtureId]:{choice,price:choice?fixture?.special_prices?.[choice]??null:null}}));
+      setDraft(prev=>({...prev,[fixtureId]:choice}));
     }
     setSelectedFixtures((prev) => {
       if (prev.includes(fixtureId)) {
@@ -381,7 +368,7 @@ export default function FixtureSelector({
 
     try {
       if (special) {
-        if (ready) await special.save({action:'save', player:selectedPlayer, picks:selectedFixtures.map(id=>({id,...draft[id]}))});
+        if (ready) await special.save({action:'save', player:selectedPlayer, picks:selectedFixtures.map(id=>({id,choice:draft[id]}))});
         return;
       }
       const res = await fetch('/api/selections', {
@@ -442,7 +429,7 @@ export default function FixtureSelector({
                 key={player}
                 onClick={() => {
                   setSelectedPlayer(player);
-                  if (special) setDraft(Object.fromEntries(special.bet.picks.filter(p=>p.player===player).map(p=>[p.id,{choice:p.choice,price:p.price}])));
+                  if (special) setDraft(Object.fromEntries(special.bet.picks.filter(p=>p.player===player).map(p=>[p.id,p.choice])));
                   setSelectedFixtures([...(existingSelections[player] || [])]);
                   setError(null);
                 }}
@@ -482,20 +469,13 @@ export default function FixtureSelector({
           </div>
 
           {market && <div className="mb-3 space-y-2 text-xs text-slate-400">
-            <div className="flex gap-2">
-              <input className="min-w-0 flex-1 bg-slate-900 border border-slate-700 rounded-lg p-2" value={query} onChange={e=>{search(e.target.value);setCollapsedLeagues(Object.fromEntries(fixtures.map(f=>[f.league_name,false])))}} placeholder="Team or league"/>
-              <select className="bg-slate-900 border border-slate-700 rounded-lg p-2" value={sort} onChange={e=>{setSort(e.target.value);setCollapsedLeagues(Object.fromEntries(fixtures.map(f=>[f.league_name,false])))}}>
-                <option value="">League</option>
-                {(market==='BTTS'?['BTTS']:['Home','Draw','Away']).map(k=><option key={k} value={k}>{k} rate ↓</option>)}
-              </select>
-            </div>
             <p>{market==='BTTS'?'Both teams to score · Yes':'Select a match, then choose Home, Draw or Away.'} Use Refresh BSD for latest prices.</p>
             {playerHasSelected(selectedPlayer)&&<button className="text-rose-300" disabled={special?.busy} onClick={()=>{if(confirm('Clear both saved picks for '+selectedPlayer+'?'))special?.save({action:'clear',player:selectedPlayer})}}>Clear saved picks</button>}
           </div>}
 
           {sortedLeagues.map(([league, leagueFixtures]) => {
             const isCollapsed = collapsedLeagues[league] ?? true;
-            const starCount = market ? 0 : leagueFixtures.filter((fixture) => fixture.is_star_pick).length;
+            const starCount = leagueFixtures.filter(f => special ? special.stars.has(f.id) : f.is_star_pick).length;
 
             return (
               <div key={league} className="mb-3">
@@ -517,6 +497,7 @@ export default function FixtureSelector({
 
                 {!isCollapsed && (
                   <div className="space-y-1.5">{leagueFixtures.map((fixture) => {
+                      const star = special?.stars.get(fixture.id);
                       const isSelected = selectedFixtures.includes(fixture.id);
                       const pickedBy = fixturePickedByPlayers[fixture.id] || [];
                       const pickedByOtherPlayers = pickedBy.filter((name) => name !== selectedPlayer);
@@ -592,12 +573,12 @@ export default function FixtureSelector({
                                         {Math.round(fixture.over_25_prediction)}% O2.5
                                       </span>
                                     )}
-                                    {!market && fixture.is_star_pick && (
+                                    {(star || (!market && fixture.is_star_pick)) && (
                                       <span
                                         className="inline-flex items-center rounded-md bg-amber-500/20 border border-amber-400/60 px-1.5 py-0.5 text-[10px] text-amber-300"
-                                        title={fixture.star_rank ? `Star pick #${fixture.star_rank}` : 'Star pick'}
+                                        title={star ? `Top ${market} pick #${star.rank}` : fixture.star_rank ? `Star pick #${fixture.star_rank}` : 'Star pick'}
                                       >
-                                        ⭐
+                                        ⭐{star && ` #${star.rank} ${star.choice === "Yes" ? "BTTS Yes" : star.choice}`}
                                       </span>
                                     )}
                                   </div>
@@ -622,17 +603,20 @@ export default function FixtureSelector({
                                   {isExpanded ? '▲' : '▼'}
                                 </button>
                               )}
-                          {market && isSelected && <div className="space-y-2 rounded-xl border border-emerald-500/40 bg-slate-900 p-2 text-xs">
-                            {market==='Result'&&<div className="grid grid-cols-3 gap-1">
-                              {choices(market).map(c=><button key={c} aria-pressed={draft[fixture.id]?.choice===c}
-                                onClick={()=>setDraft(prev=>({...prev,[fixture.id]:{choice:c,price:fixture.special_prices?.[c]??null}}))}
-                                className={`rounded-lg py-2 font-semibold ${draft[fixture.id]?.choice===c?'bg-emerald-500 text-white':'bg-slate-700 text-slate-200'}`}>{c}</button>)}
-                            </div>}
-                            {draft[fixture.id]?.choice && <label className="flex justify-between items-center px-1 text-slate-300">{market==='BTTS'?'BTTS Yes':draft[fixture.id].choice} · Decimal odds
-                              <input type="number" step="0.01" min="1.01" placeholder="Odds" className="w-20 bg-slate-800 rounded p-2" value={draft[fixture.id]?.price??''}
-                                onChange={e=>{const price=e.target.value?Number(e.target.value):null;setDraft(prev=>({...prev,[fixture.id]:{...prev[fixture.id],price}}))}}/>
-                            </label>}
-                          </div>}
+                          {market === 'Result' && isSelected && (
+                            <div className="grid grid-cols-3 gap-1 rounded-xl border border-emerald-500/40 bg-slate-900 p-2 text-xs">
+                              {choices(market).map(choice => (
+                                <button
+                                  key={choice}
+                                  aria-pressed={draft[fixture.id] === choice}
+                                  onClick={() => setDraft(prev => ({...prev, [fixture.id]: choice}))}
+                                  className={`rounded-lg py-2 font-semibold ${draft[fixture.id] === choice ? 'bg-emerald-500 text-white' : 'bg-slate-700 text-slate-200'}`}
+                                >
+                                  {choice}
+                                </button>
+                              ))}
+                            </div>
+                          )}
 
                           {isExpanded && details && (
                             <div className="bg-slate-900 border border-slate-700 border-t-0 rounded-b-xl p-3">

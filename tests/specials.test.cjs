@@ -76,6 +76,7 @@ test('API permits overlapping markets, rejects conflicting players, stale writes
             data: [1, 2].map((id) => ({
               id,
               kick_off,
+              special_prices: { Home: 1.5, Draw: 4, Yes: id === 1 ? 1.8 : null },
               match_status: 'NS',
               home_team: 'Home',
               away_team: 'Away',
@@ -98,6 +99,11 @@ test('API permits overlapping markets, rejects conflicting players, stale writes
   assert.equal(week.special_bets[1].suffix, 2);
   const pick = { action: 'save', market: 'Result', player: 'Kezza', picks: [home, draw] };
   assert.equal(await send(pick), 200);
+  assert.equal(week.special_bets[0].picks[0].price, 1.5);
+  assert.equal(week.special_bets[0].picks[1].price, 4);
+  assert.equal(await send({ action: 'place', market: 'Result', odds: 9999 }), 200);
+  assert.equal(week.special_bets[0].placed, 6);
+  assert.equal(await send({ action: 'unplace', market: 'Result' }), 200);
   assert.equal(await send({ ...pick, player: 'Tommy' }), 400);
   assert.equal(await send({ ...pick, market: 'BTTS' }), 400);
   assert.equal(await send({ ...pick, version: 0 }), 409);
@@ -105,6 +111,45 @@ test('API permits overlapping markets, rejects conflicting players, stale writes
     await send({ ...pick, market: 'BTTS', picks: [home, draw].map((p) => ({ ...p, choice: 'Yes' })) }),
     200,
   );
+  assert.equal(week.special_bets[1].picks[1].price, null);
+  assert.equal(await send({ action: 'place', market: 'BTTS', odds: 9999 }), 400);
   kickoff = new Date(0);
   assert.equal(await send(pick), 400);
+});
+
+test('special stars rank five distinct fixtures independently without changing O2.5 stars or league order', () => {
+  const fixtures = Array.from({ length: 7 }, (_, i) => ({
+    id: i + 1,
+    is_star_pick: i === 0,
+    special_prices: { Home: 1.2 + i / 10, Draw: 4, Away: 6, Yes: 2 - i / 10 },
+  }));
+  const result = specials.topSpecialPicks(fixtures, 'Result');
+  const btts = specials.topSpecialPicks(fixtures, 'BTTS');
+  assert.deepEqual(
+    Array.from(result, (p) => p.fixture.id),
+    [1, 2, 3, 4, 5],
+  );
+  assert.deepEqual(
+    Array.from(btts, (p) => p.fixture.id),
+    [7, 6, 5, 4, 3],
+  );
+  assert.equal(result[0].choice, 'Home');
+  assert.equal(btts[0].choice, 'Yes');
+  assert.equal(fixtures[0].is_star_pick, true);
+  assert.equal(fixtures[0].id, 1);
+});
+
+test('unpriced result recommendations use both teams, exclude missing form and can pick draws', () => {
+  const form = (result) => Array(5).fill({ result, homeScore: 1, awayScore: 1 });
+  const fixtures = [
+    { id: 1, home_form: form('L'), away_form: form('W') },
+    { id: 2, home_form: form('D'), away_form: form('D') },
+    { id: 3, home_form: [], away_form: [] },
+    { id: 4, home_form: form('W'), away_form: form('W') },
+  ];
+  assert.deepEqual(
+    Array.from(specials.topSpecialPicks(fixtures, 'Result'), (p) => p.choice),
+    ['Away', 'Draw'],
+  );
+  assert.equal(specials.topSpecialPicks(fixtures, 'BTTS').length, 3);
 });

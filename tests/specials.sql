@@ -10,17 +10,17 @@ insert into selections(week_id,fixture_id,player_name) values (1,1,'Tommy'),(1,2
 select settle_saturday(1);
 do $$begin
  assert (select status='active' from weeks where id=1);
- assert (select sum(amount)=30 from fines where player_name='Tommy');
+ assert (select sum(amount)=60 from fines where player_name='Tommy');
  assert (select sum(amount)=2 from fines where player_name='Mikey');
  assert (select special_bets#>>'{0,picks,3,result}'='won' from weeks where id=1);
 end$$;
-update fines set cleared=true where amount=20;
+update fines set cleared=true where amount=20 and reason like 'Result%';
 update fixtures set match_status='PST' where id=5;
 select settle_saturday(1);
 select settle_saturday(1);
 do $$begin
  assert (select status='completed' from weeks where id=1);
  assert (select special_bets#>>'{1,picks,3,result}'='void' from weeks where id=1);
- assert (select sum(amount)=30 and count(*)=2 from fines where player_name='Tommy');
+ assert (select sum(amount)=60 and count(*)=3 from fines where player_name='Tommy');
 end$$;
 rollback;

@@ -1,10 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabase } from '@/lib/supabase';
 import { roundKickoff } from '@/lib/utils';
-import { Bet, choices, Market, PickLeg } from '@/lib/specials';
+import { Bet, choices, Market, PickLeg, payout, fixturePrice, refreshBetPrices } from '@/lib/specials';
 import { PLAYERS, Fixture } from '@/types';
 const fail = (error: string, status = 400) => NextResponse.json({ error }, { status });
-const validPrice = (x: number) => Number.isFinite(x) && x > 1 && x <= 1000000;
 export async function POST(request: NextRequest) {
   const body = await request.json().catch(() => null);
   if (!Number.isInteger(body?.week)) return fail('Invalid Saturday');
@@ -38,10 +37,27 @@ export async function POST(request: NextRequest) {
       }
   } else if (!bet) return fail('Round not found');
   else if (body.action === 'remove' && !bet.placed && !bet.picks.length) bets.splice(bets.indexOf(bet), 1);
-  else if (body.action === 'place' && bet.picks.length && validPrice(body.odds) && !bet.placed)
-    bet.placed = body.odds;
-  else if (body.action === 'unplace') delete bet.placed;
-  else if (body.action === 'clear' && !bet.placed && PLAYERS.includes(body.player))
+  else if (
+    ((body.action === 'place' && !bet.placed) || (body.action === 'unplace' && bet.placed)) &&
+    bet.picks.length
+  ) {
+    const { data, error } = await supabase
+      .from('fixtures')
+      .select('id,special_prices')
+      .eq('week_id', w.id)
+      .in(
+        'id',
+        bet.picks.map((p) => p.id),
+      );
+    if (error || data?.length !== bet.picks.length) return fail('Matches unavailable');
+    delete bet.placed;
+    bet.picks = refreshBetPrices(bet, data).picks;
+    if (body.action === 'place') {
+      const odds = payout(bet).odds;
+      if (!odds || !Number.isFinite(odds)) return fail('Refresh BSD for missing prices');
+      bet.placed = odds;
+    }
+  } else if (body.action === 'clear' && !bet.placed && PLAYERS.includes(body.player))
     bet.picks = bet.picks.filter((p) => p.player !== body.player);
   else if (body.action === 'save' && !bet.placed && PLAYERS.includes(body.player)) {
     const ids = Array.isArray(body.picks) ? body.picks.map((p: PickLeg) => p?.id) : [];
@@ -67,13 +83,12 @@ export async function POST(request: NextRequest) {
         new Date(f.kick_off).getTime() <= Date.now()
       )
         return fail('Invalid or unavailable pick');
-      if (p.price != null && !validPrice(p.price)) return fail('Decimal prices must be greater than 1');
       next.push({
         id: f.id,
         player: body.player,
         home: f.home_team,
         away: f.away_team,
-        price: p.price ?? null,
+        price: fixturePrice(f, p.choice),
         choice: p.choice,
       });
     }
