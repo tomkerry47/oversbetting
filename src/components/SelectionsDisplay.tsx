@@ -1,18 +1,20 @@
 'use client';
 
 import { MAX_SELECTIONS_PER_PLAYER, Selection, PLAYERS, Week } from '@/types';
+import { Bet, Market, label, line, payout, slip } from '@/lib/specials';
 import { formatSelectionsForCopy } from '@/lib/utils';
 import { calculateAverageOver25Odds, calculateGroupBet, DEFAULT_BET_STAKE } from '@/lib/odds';
-import { FixtureDetails, FixtureInsights } from '@/components/FixtureSelector';
+import { FixtureDetails, FixtureInsights, predictionFor } from '@/components/FixtureSelector';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 interface SelectionsDisplayProps {
+  bet?: Bet;
   selections: Selection[];
   week: Week;
 }
 
-export default function SelectionsDisplay({ selections, week }: SelectionsDisplayProps) {
+export default function SelectionsDisplay({ selections, week, bet }: SelectionsDisplayProps) {
   const [copied, setCopied] = useState(false);
   const [activeSelection, setActiveSelection] = useState<Selection | null>(null);
   const [details, setDetails] = useState<FixtureDetails | null>(null);
@@ -38,8 +40,8 @@ export default function SelectionsDisplay({ selections, week }: SelectionsDispla
     return acc;
   }, {});
 
-  const handleCopy = async () => {
-    const text = formatSelectionsForCopy(selections, week);
+  const legFor = (selection: Selection) => bet?.picks.find(p=>p.id===selection.fixture_id);
+  const handleCopy = async (text:string) => {
     try {
       await navigator.clipboard.writeText(text);
       setCopied(true);
@@ -66,6 +68,10 @@ export default function SelectionsDisplay({ selections, week }: SelectionsDispla
     setDetailsLoading(true);
 
     try {
+      if (bet && (!fixture.home_form || !fixture.away_form)) {
+        setDetails({homeForm:fixture.home_form||[],awayForm:fixture.away_form||[],odds:null});
+        return;
+      }
       if (fixture.home_form && fixture.away_form) {
         const nextDetails: FixtureDetails = {
           homeForm: fixture.home_form,
@@ -74,11 +80,10 @@ export default function SelectionsDisplay({ selections, week }: SelectionsDispla
             ? { over: fixture.odds_over_25 || 'N/A', under: fixture.odds_under_25 || 'N/A' }
             : null,
         };
-        if (fixture.data_provider === 'bsd') {
-          const response = await fetch(`/api/fixtures/bsd-insights?fixtureId=${fixture.id}`, { cache: 'no-store' });
-          if (response.ok) Object.assign(nextDetails, await response.json());
-        }
         setDetails(nextDetails);
+        if (fixture.data_provider === 'bsd') {
+          setDetails({...nextDetails, ...await predictionFor(fixture)});
+        }
         return;
       }
 
@@ -107,8 +112,12 @@ export default function SelectionsDisplay({ selections, week }: SelectionsDispla
   const submittedPlayers = PLAYERS.filter((player) => grouped[player]?.length > 0);
   const waitingPlayers = PLAYERS.filter((player) => !grouped[player]?.length);
   const totalPicks = PLAYERS.length * MAX_SELECTIONS_PER_PLAYER;
-  const { averageOdds, oddsCount } = calculateAverageOver25Odds(selections);
-  const groupBet = calculateGroupBet(selections);
+  const prices = bet?.picks.flatMap(p=>p.price ? [p.price] : []) || [];
+  const {averageOdds, oddsCount} = bet ? {
+    averageOdds: prices.length ? prices.reduce((a,b)=>a+b,0)/prices.length : null,
+    oddsCount: prices.length,
+  } : calculateAverageOver25Odds(selections);
+  const potentialReturn = bet ? payout(bet).amount : calculateGroupBet(selections).potentialReturn;
 
   return (
     <section className="card overflow-hidden !p-0">
@@ -123,16 +132,16 @@ export default function SelectionsDisplay({ selections, week }: SelectionsDispla
               {selections.length}/{totalPicks} selections locked in
               {averageOdds !== null && (
                 <span title={`${oddsCount}/${selections.length} selections priced`}>
-                  {' '}• Avg O2.5 odds <span className="font-semibold text-violet-300">{averageOdds.toFixed(2)}</span>
-                  {groupBet.potentialReturn !== null && (
-                    <span className="font-semibold text-emerald-300"> • £{DEFAULT_BET_STAKE} bet returns £{groupBet.potentialReturn.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
-                  )}
+                  {' '}• Avg {bet?.market || 'O2.5'} odds <span className="font-semibold text-violet-300">{averageOdds.toFixed(2)}</span>
                 </span>
+              )}
+              {potentialReturn !== null && (
+                    <span className="font-semibold text-emerald-300"> • £{bet?.stake ?? DEFAULT_BET_STAKE} bet returns £{potentialReturn.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
               )}
             </p>
           </div>
         </div>
-        <button onClick={handleCopy} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-700/60 px-2.5 py-2 text-xs font-semibold text-slate-200 transition hover:border-slate-500 hover:bg-slate-700 active:scale-[.97]" aria-live="polite">
+        <button onClick={()=>handleCopy(bet ? slip(week,bet) : formatSelectionsForCopy(selections,week))} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-700/60 px-2.5 py-2 text-xs font-semibold text-slate-200 transition hover:border-slate-500 hover:bg-slate-700 active:scale-[.97]" aria-live="polite">
           <svg viewBox="0 0 24 24" aria-hidden="true" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2"><rect x="8" y="8" width="11" height="11" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></svg>
           {copied ? 'Copied' : 'Copy'}
         </button>
@@ -152,26 +161,30 @@ export default function SelectionsDisplay({ selections, week }: SelectionsDispla
                 <span className="text-[10px] font-semibold text-emerald-400">{playerPicks.length}/{MAX_SELECTIONS_PER_PLAYER} picks</span>
               </div>
               <div className={`divide-y divide-slate-700/60 ${spansFullRow ? 'sm:grid sm:grid-cols-2 sm:divide-x sm:divide-y-0' : ''}`}>
-                {playerPicks.map((sel) => (
+                {playerPicks.map((sel) => {
+                  const leg=legFor(sel);
+                  return <div key={sel.id} className="relative">
                   <button
-                    key={sel.id}
                     type="button"
                     onClick={() => openAnalysis(sel)}
+                    disabled={!sel.fixture}
                     className="grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-3 text-left transition hover:bg-slate-800/70 active:bg-slate-800"
                     aria-label={`View analysis for ${sel.fixture?.home_team} versus ${sel.fixture?.away_team}`}
                   >
                     <div className="min-w-0 text-xs">
                       <div className="flex items-start gap-1.5 font-semibold leading-snug text-white">
-                        {sel.fixture?.is_star_pick && <span className="shrink-0" title="Top pick">⭐</span>}
-                        <span className="break-words">{sel.fixture?.home_team}</span>
+                        {!bet && sel.fixture?.is_star_pick && <span className="shrink-0" title="Top pick">⭐</span>}
+                        <span className="break-words">{sel.fixture?.home_team ?? leg?.home}</span>
                       </div>
                       <div className="mt-0.5 pl-0 font-medium leading-snug text-slate-200">
                         <span className="mr-1 text-[9px] uppercase text-slate-500">vs</span>
-                        <span className="break-words">{sel.fixture?.away_team}</span>
+                        <span className="break-words">{sel.fixture?.away_team ?? leg?.away}</span>
                       </div>
                     </div>
                     <div className="flex shrink-0 flex-col items-end gap-1.5">
-                      {getResultBadge(sel.result)}
+                      {leg ? <span className="text-xs font-semibold text-emerald-300 mb-5">
+                        {leg.choice==='Yes'?'BTTS Yes':leg.choice}{leg.price ? ' · '+leg.price.toFixed(2):''}
+                      </span> : getResultBadge(sel.result)}
                       {sel.fixture?.home_score != null && sel.fixture?.away_score != null && (
                           <div className="text-xs font-bold text-white">
                             {sel.fixture?.home_score}-{sel.fixture?.away_score}
@@ -182,7 +195,9 @@ export default function SelectionsDisplay({ selections, week }: SelectionsDispla
                       )}
                     </div>
                   </button>
-                ))}
+                  {leg && <button className="absolute bottom-1 right-2 p-1 text-[10px] text-slate-300" aria-label={'Copy '+label(leg)+' pick'} onClick={()=>handleCopy(line(leg))}>Copy pick</button>}
+                  </div>
+                })}
               </div>
             </div>
           );
@@ -222,7 +237,7 @@ export default function SelectionsDisplay({ selections, week }: SelectionsDispla
               {detailsLoading
                 ? <div className="py-12 text-center text-sm text-slate-400">Loading predictions and form…</div>
                 : details
-                ? <FixtureInsights fixture={activeSelection.fixture} details={details} />
+                ? <FixtureInsights market={bet?.market as Market | undefined} fixture={activeSelection.fixture} details={details} />
                 : <div className="py-12 text-center text-sm text-slate-400">Match analysis is not available yet.</div>}
             </div>
           </section>

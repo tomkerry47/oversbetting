@@ -1,7 +1,9 @@
 'use client';
 import { useState, ReactNode } from 'react';
-import { Week, Selection, Fixture, PLAYERS, PlayerName, Fine } from '@/types';
-import { Bet, Market, PickLeg, choices, overs, slip, payout, title, line } from '@/lib/specials';
+import { Week, Selection, Fixture, PLAYERS, Fine } from '@/types';
+import { Bet, Market, overs, slip, payout, title } from '@/lib/specials';
+import FixtureSelector from './FixtureSelector';
+import SelectionsDisplay from './SelectionsDisplay';
 import { roundKickoff } from '@/lib/utils';
 
 const button =
@@ -27,23 +29,14 @@ function Copy({ text, children }: { text: string; children: ReactNode }) {
     </button>
   );
 }
-export function BetSlips({
-  week,
-  selections,
-  fines,
-}: {
-  week: Week;
-  selections: Selection[];
-  fines?: Fine[];
-}) {
+export function BetSlips({ week, selections, fines }: { week: Week; selections: Selection[]; fines?: Fine[] }) {
   const bets = [overs(selections), ...(week.special_bets || [])].filter((b) => b.picks.length);
   const all = bets.map((b) => slip(week, b)).join('\n\n');
   const finished = bets.every((b) => payout(b).settled && payout(b).amount != null);
   const total = bets.reduce((n, b) => n + b.stake, 0);
   const returns = bets.reduce((n, b) => n + (payout(b).amount || 0), 0);
   const awards = PLAYERS.filter(
-    (player) =>
-      bets.flatMap((b) => b.picks).filter((p) => p.player === player && p.result === 'won').length === 6,
+    (player) => bets.flatMap((b) => b.picks).filter((p) => p.player === player && p.result === 'won').length === 6,
   );
   const scores = PLAYERS.map((player) => {
     const picks = bets
@@ -88,96 +81,13 @@ export function BetSlips({
     </section>
   );
 }
-type Form = NonNullable<Fixture['home_form']>;
-function formStats(form: Form | null, home: boolean) {
-  const games = (form || [])
-    .filter((g) => Number.isFinite(g.homeScore) && Number.isFinite(g.awayScore))
-    .slice(0, 10);
-  const count = (r: string) => games.filter((g) => g.result === r).length;
-  const both = games.filter((g) => g.homeScore * g.awayScore > 0).length;
-  const venue = games.filter((g) => g.homeAway === (home ? 'H' : 'A'));
-  const scored = games.filter((g) => (g.homeAway === 'H' ? g.homeScore : g.awayScore)).length;
-  const conceded = games.filter((g) => (g.homeAway === 'H' ? g.awayScore : g.homeScore)).length;
-  return { games, both, venue, scored, conceded, count };
-}
-function FormLine({ f, home, market }: { f: Fixture; home: boolean; market: Market }) {
-  const { games, both, venue, scored, conceded, count } = formStats(home ? f.home_form : f.away_form, home);
-  const n = games.length;
-  const btts = market === 'BTTS';
-  const team = home ? f.home_team : f.away_team;
-  return (
-    <div className="py-2 text-xs text-slate-300">
-      <div className="font-semibold text-white">
-        {team}{' '}
-        <span className="text-slate-400">#{(home ? f.home_team_position : f.away_team_position) ?? '–'}</span>
-      </div>
-      {!n ? (
-        'No recent scores'
-      ) : (
-        <>
-          <p className="text-emerald-300 my-1">
-            {btts ? 'BTTS ' + both + '/' + n : count('W') + 'W ' + count('D') + 'D ' + count('L') + 'L'}
-          </p>
-          <p>
-            {home ? 'Home' : 'Away'} {btts ? 'BTTS' : 'wins'}{' '}
-            {venue.length
-              ? venue.filter((g) => (btts ? g.homeScore * g.awayScore > 0 : g.result === 'W')).length +
-                '/' +
-                venue.length
-              : '–'}
-          </p>
-          <p>
-            Scored {scored}/{n} · Conceded {conceded}/{n}
-          </p>
-          <details>
-            <summary className="cursor-pointer mt-1">Last {n} scores</summary>
-            {games.map((g, i) => (
-              <div
-                key={i}
-                className={btts ? (g.homeScore * g.awayScore ? 'text-emerald-300' : 'text-red-300') : ''}
-              >
-                {g.homeAway} · {g.homeScore}–{g.awayScore} {g.opponent}
-              </div>
-            ))}
-          </details>
-        </>
-      )}
-    </div>
-  );
-}
-function Editor({
-  bet,
-  fixtures,
-  save,
-  busy,
-}: {
-  bet: Bet;
-  fixtures: Fixture[];
-  save: (data: object) => Promise<void>;
-  busy: boolean;
-}) {
-  const market = bet.market as Market;
-  const [player, setPlayer] = useState<PlayerName>(
-    PLAYERS.find((p) => !bet.picks.some((x) => x.player === p)) || PLAYERS[0],
-  );
-  const [picks, setPicks] = useState<PickLeg[]>(bet.picks.filter((p) => p.player === player));
-  const [query, search] = useState('');
-  const [sort, setSort] = useState('');
+function BetControls({ bet, save, busy }: { bet: Bet; save: (data: object) => Promise<void>; busy: boolean }) {
   const [odds, setOdds] = useState('');
-  const score = (f: Fixture) => {
-    const h = formStats(f.home_form, true),
-      a = formStats(f.away_form, false);
-    if (sort === 'BTTS') return (h.both + a.both) / (h.games.length + a.games.length || 1);
-    if (sort === 'Draw') return (h.count('D') + a.count('D')) / (h.games.length + a.games.length || 1);
-    const team = sort === 'Home' ? h : a;
-    return team.count('W') / (team.games.length || 1);
-  };
-  const available = fixtures.filter((f) =>
-    (f.home_team + ' ' + f.away_team + ' ' + f.league_name).toLowerCase().includes(query.toLowerCase()),
-  );
-  if (sort) available.sort((a, b) => score(b) - score(a));
   return (
-    <div className="space-y-3">
+    <details className="text-xs text-slate-400">
+      <summary className="cursor-pointer mb-2">
+        {bet.placed ? 'Placed @ ' + bet.placed : 'Manage ' + bet.market + ' bet · £' + bet.stake}
+      </summary>
       {bet.picks.length > 0 ? (
         <div className="flex flex-wrap gap-2 items-center">
           {bet.placed ? (
@@ -213,132 +123,10 @@ function Editor({
           Remove empty round
         </button>
       )}
-      {!bet.placed && (
-        <>
-          <div className="grid grid-cols-4 gap-1">
-            {PLAYERS.map((p) => (
-              <button
-                key={p}
-                className={player === p ? accent : button}
-                onClick={() => {
-                  setPlayer(p);
-                  setPicks(bet.picks.filter((x) => x.player === p));
-                }}
-              >
-                {p} {bet.picks.some((x) => x.player === p) ? '✓' : ''}
-              </button>
-            ))}
-          </div>
-          {bet.picks.some((p) => p.player === player) && (
-            <button
-              disabled={busy}
-              className="text-xs text-rose-300"
-              onClick={() => {
-                if (confirm('Clear both saved picks for ' + player + '?')) save({ action: 'clear', player });
-              }}
-            >
-              Clear {player}’s saved picks
-            </button>
-          )}
-          <div className="sticky top-1 z-10 card space-y-2 shadow-xl">
-            {picks.map((p) => (
-              <div key={p.id} className="flex gap-2 items-center text-xs">
-                <span className="flex-1">{line({ ...p, price: null })}</span>
-                <input
-                  className={input + ' w-20'}
-                  aria-label={'Decimal odds for ' + p.home}
-                  type="number"
-                  step=".01"
-                  placeholder="Odds"
-                  value={p.price ?? ''}
-                  onChange={(e) =>
-                    setPicks(
-                      picks.map((x) =>
-                        x === p ? { ...p, price: e.target.value ? Number(e.target.value) : null } : x,
-                      ),
-                    )
-                  }
-                />
-                <button
-                  aria-label={'Remove ' + p.home}
-                  className={button}
-                  onClick={() => setPicks(picks.filter((x) => x !== p))}
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-            <button
-              className={accent + ' w-full'}
-              disabled={busy || picks.length !== 2}
-              onClick={() => save({ action: 'save', player, picks })}
-            >
-              Save {player} · {picks.length}/2
-            </button>
-          </div>
-          <div className="flex gap-2">
-            <input
-              className={input + ' min-w-0 flex-1'}
-              placeholder="Team or league"
-              value={query}
-              onChange={(e) => search(e.target.value)}
-            />
-            <select className={input} value={sort} onChange={(e) => setSort(e.target.value)}>
-              <option value="">League</option>
-              {(market === 'Result' ? ['Home', 'Draw', 'Away'] : ['BTTS']).map((k) => (
-                <option key={k} value={k}>
-                  {k} rate ↓
-                </option>
-              ))}
-            </select>
-          </div>
-          <p className="text-xs text-slate-400">
-            Use Refresh BSD for prices and recent league form. Edit decimal prices above before saving.
-          </p>
-          {available.map((f) => {
-            const taken = bet.picks.find((p) => p.id === f.id && p.player !== player);
-            const selected = picks.find((p) => p.id === f.id);
-            return (
-              <article key={f.id} className="card">
-                <div className="text-xs text-slate-400">
-                  {f.league_name} {taken && ' · Taken by ' + taken.player}
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <FormLine f={f} home market={market} />
-                  <FormLine f={f} home={false} market={market} />
-                </div>
-                <div className="flex gap-2">
-                  {choices(market).map((choice) => (
-                    <button
-                      key={choice}
-                      disabled={!!taken || (!selected && picks.length === 2)}
-                      className={(selected?.choice === choice ? accent : button) + ' flex-1'}
-                      onClick={() =>
-                        setPicks([
-                          ...picks.filter((p) => p.id !== f.id),
-                          {
-                            id: f.id,
-                            home: f.home_team,
-                            away: f.away_team,
-                            choice,
-                            price: f.special_prices?.[choice] ?? null,
-                            player,
-                          },
-                        ])
-                      }
-                    >
-                      {choice === 'Yes' ? 'BTTS Yes' : choice} · {f.special_prices?.[choice] ?? '–'}
-                    </button>
-                  ))}
-                </div>
-              </article>
-            );
-          })}
-        </>
-      )}
-    </div>
+    </details>
   );
 }
+
 export default function SpecialSaturday({
   week,
   fixtures,
@@ -362,9 +150,18 @@ export default function SpecialSaturday({
   const [error, report] = useState('');
   const bets = week.special_bets || [];
   const bet = bets.find((b) => b.market === active);
+  const specialSelections: Selection[] = (bet?.picks || []).map((p) => ({
+    id: p.id,
+    fixture_id: p.id,
+    player_name: p.player,
+    week_id: week.id,
+    fixture: fixtures.find((f) => f.id === p.id),
+    created_at: week.created_at,
+    result: p.result === 'won' || p.result === 'lost' ? p.result : 'pending',
+    total_goals: null,
+  }));
   const open =
-    week.status === 'active' &&
-    Date.now() < roundKickoff(week.target_date, week.target_kickoff_time).getTime();
+    week.status === 'active' && Date.now() < roundKickoff(week.target_date, week.target_kickoff_time).getTime();
   async function save(data: object) {
     working(true);
     report('');
@@ -398,8 +195,7 @@ export default function SpecialSaturday({
         <section className="card space-y-3 text-sm">
           <h2 className="font-bold">Special Saturday · Week {week.week_number}</h2>
           <p className="text-xs text-slate-400">
-            Add separate bets to this Saturday. Two picks per player, £30 maximum fines per player across all
-            bets.
+            Add separate bets to this Saturday. Two picks per player, £30 maximum fines per player across all bets.
           </p>
           <div className="flex gap-4">
             {(['Result', 'BTTS'] as Market[])
@@ -409,9 +205,7 @@ export default function SpecialSaturday({
                   <input
                     type="checkbox"
                     checked={markets.includes(m)}
-                    onChange={(e) =>
-                      choose(e.target.checked ? [...markets, m] : markets.filter((x) => x !== m))
-                    }
+                    onChange={(e) => choose(e.target.checked ? [...markets, m] : markets.filter((x) => x !== m))}
                   />{' '}
                   {m === 'BTTS' ? 'BTTS Yes' : 'Match result'}
                 </label>
@@ -466,31 +260,38 @@ export default function SpecialSaturday({
               </button>
             ))}
           </div>
-          <BetSlips week={week} selections={selections} />
+          <div className="flex flex-wrap gap-2 items-center justify-between">
+            {bet && open && <BetControls key={bet.market} bet={bet} save={save} busy={busy} />}
+            {[overs(selections), ...bets].some((b) => b.picks.length > 0) && (
+              <Copy
+                text={[overs(selections), ...bets]
+                  .filter((b) => b.picks.length)
+                  .map((b) => slip(week, b))
+                  .join('\n\n')}
+              >
+                Copy all bets
+              </Copy>
+            )}
+          </div>
           <details className="text-xs text-slate-300">
             <summary className="cursor-pointer">Fine rules · £30 Saturday cap</summary>
             <p>Result — wrong by one goal £2, two or more £5. A backed team drawing is free.</p>
-            <p>
-              BTTS — 0–0 £5, 2–0 or worse to nil £2. Two £5 fines in one bet become £20. Void picks are free.
-            </p>
+            <p>BTTS — 0–0 £5, 2–0 or worse to nil £2. Two £5 fines in one bet become £20. Void picks are free.</p>
           </details>
         </section>
       )}
       {bet ? (
         <>
-          {bet.picks.map((p) => (
-            <div className="flex justify-between items-center text-xs" key={p.id}>
-              {line(p)}
-              <Copy text={line(p)}>Copy</Copy>
-            </div>
-          ))}
-          {open ? (
-            <Editor
+          <SelectionsDisplay week={week} selections={specialSelections} bet={bet} key={bet.market} />
+          {open && !bet.placed ? (
+            <FixtureSelector
               key={bet.market + week.special_version}
-              bet={bet}
+              weekId={week.id}
               fixtures={fixtures}
-              save={save}
-              busy={busy}
+              existingSelections={Object.fromEntries(
+                PLAYERS.map((player) => [player, bet.picks.filter((p) => p.player === player).map((p) => p.id)]),
+              )}
+              special={{ bet, save, busy }}
             />
           ) : (
             <p>Picks locked</p>
