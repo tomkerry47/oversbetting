@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useState, ReactNode } from 'react';
+import { useMemo, useRef, useState, ReactNode } from 'react';
 import { Week, Selection, Fixture, PLAYERS, Fine } from '@/types';
 import { topSpecialPicks, Bet, Market, overs, slip, payout, title } from '@/lib/specials';
 import FixtureSelector from './FixtureSelector';
@@ -99,10 +99,11 @@ function BetControls({
   save: (data: object) => Promise<void>;
   busy: boolean;
 }) {
+  const confirmRemoval = useRef<HTMLDialogElement>(null);
   const odds = payout(bet).odds;
   return (
     <details className="text-xs text-slate-400">
-      <summary className="cursor-pointer mb-2">
+      <summary className="cursor-pointer py-1 text-slate-300">
         {bet.placed ? 'Placed @ ' + bet.placed : 'Manage ' + bet.market + ' bet · £' + bet.stake}
       </summary>
       {bet.picks.length > 0 ? (
@@ -124,9 +125,45 @@ function BetControls({
           )}
         </div>
       ) : (
-        <button className={button} disabled={busy} onClick={() => save({ action: 'remove' })}>
-          Remove empty round
-        </button>
+        <>
+          <button
+            type="button"
+            className="mt-2 rounded-lg border border-rose-400/40 px-3 py-2 font-semibold text-rose-300"
+            disabled={busy}
+            onClick={() => confirmRemoval.current?.showModal()}
+          >
+            Remove empty round
+          </button>
+          <dialog
+            ref={confirmRemoval}
+            aria-labelledby="remove-round-title"
+            aria-describedby="remove-round-description"
+            className="m-auto w-80 max-w-[90vw] rounded-2xl border border-slate-600 bg-slate-800 p-5 text-white shadow-xl backdrop:bg-black/70"
+          >
+            <h3 id="remove-round-title" className="text-base font-bold">
+              Remove the {bet.market} round?
+            </h3>
+            <p id="remove-round-description" className="mt-2 text-sm text-slate-300">
+              Only this empty round will be removed. Your other bets and fixtures will stay in place.
+            </p>
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              <button type="button" className={button} onClick={() => confirmRemoval.current?.close()}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-danger"
+                disabled={busy}
+                onClick={() => {
+                  confirmRemoval.current?.close();
+                  void save({ action: 'remove' });
+                }}
+              >
+                Confirm
+              </button>
+            </div>
+          </dialog>
+        </>
       )}
     </details>
   );
@@ -154,6 +191,8 @@ export default function SpecialSaturday({
   const [message, notify] = useState('');
   const [error, report] = useState('');
   const bets = week.special_bets || [];
+  const allBets = [overs(selections), ...bets];
+  const hasPicks = allBets.some((b) => b.picks.length > 0);
   const bet = bets.find((b) => b.market === active);
   const stars = useMemo(() => {
     const market = bet?.market;
@@ -208,13 +247,17 @@ export default function SpecialSaturday({
           <p className="text-xs text-slate-400">
             Add separate bets to this Saturday. Two picks per player. Fines add up across all bets.
           </p>
-          <div className="flex gap-4">
+          <div className="grid grid-cols-2 gap-2">
             {(['Result', 'BTTS'] as Market[])
               .filter((m) => !bets.some((b) => b.market === m))
               .map((m) => (
-                <label key={m}>
+                <label
+                  key={m}
+                  className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-3 text-xs font-semibold ${markets.includes(m) ? 'border-emerald-400 bg-emerald-500/10 text-emerald-300' : 'border-slate-600 bg-slate-900/50 text-slate-200'}`}
+                >
                   <input
                     type="checkbox"
+                    className="h-4 w-4 accent-emerald-400"
                     checked={markets.includes(m)}
                     onChange={(e) =>
                       choose(e.target.checked ? [...markets, m] : markets.filter((x) => x !== m))
@@ -256,36 +299,47 @@ export default function SpecialSaturday({
       )}
       {!!bets.length && (
         <section className="card space-y-3">
-          <div className="flex gap-1">
-            {[overs(selections), ...bets].map((b) => (
+          <div
+            role="group"
+            aria-label="Select bet"
+            className="grid grid-flow-col auto-cols-fr gap-1 rounded-xl border border-slate-700 bg-slate-950/60 p-1"
+          >
+            {allBets.map((b) => (
               <button
+                type="button"
                 key={b.market}
-                className={(active === b.market ? accent : button) + ' flex-1'}
+                aria-pressed={active === b.market}
+                disabled={busy}
+                className="min-w-0 rounded-lg border border-transparent px-1 py-2 text-center text-slate-300 transition-colors hover:bg-slate-700/50 focus-visible:outline-emerald-400 aria-pressed:border-emerald-400/60 aria-pressed:bg-emerald-500/15 aria-pressed:text-emerald-300"
                 onClick={() => {
                   set(b.market);
                   notify('');
+                  report('');
                 }}
               >
-                {b.market}
-                <br />
-                {week.week_number}
-                {b.suffix ? '.' + b.suffix : ''} · {b.picks.length}/8
+                <span className="block text-sm font-bold">{b.market}</span>
+                <span className="block whitespace-nowrap text-[11px] leading-4 tabular-nums">
+                  W{week.week_number}
+                  {b.suffix ? '.' + b.suffix : ''} · {b.picks.length}/8
+                </span>
               </button>
             ))}
           </div>
-          <div className="flex flex-wrap gap-2 items-center justify-between">
-            {bet && open && <BetControls key={bet.market} bet={bet} save={save} busy={busy} />}
-            {[overs(selections), ...bets].some((b) => b.picks.length > 0) && (
-              <Copy
-                text={[overs(selections), ...bets]
-                  .filter((b) => b.picks.length)
-                  .map((b) => slip(week, b))
-                  .join('\n\n')}
-              >
-                Copy all bets
-              </Copy>
-            )}
-          </div>
+          {((bet && open) || hasPicks) && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {bet && open && <BetControls key={bet.market} bet={bet} save={save} busy={busy} />}
+              {hasPicks && (
+                <Copy
+                  text={allBets
+                    .filter((b) => b.picks.length)
+                    .map((b) => slip(week, b))
+                    .join('\n\n')}
+                >
+                  Copy all bets
+                </Copy>
+              )}
+            </div>
+          )}
           <details className="text-xs text-slate-300">
             <summary className="cursor-pointer">Fine rules · No cap</summary>
             <p>Result — wrong by one goal £2, two or more £5. A backed team drawing is free.</p>
@@ -297,29 +351,6 @@ export default function SpecialSaturday({
       )}
       {bet ? (
         <>
-          <details className="card text-xs text-slate-300" key={'stars-' + bet.market}>
-            <summary className="cursor-pointer font-semibold text-amber-300">
-              ⭐ Top {bet.market} picks · {stars.size}/5
-            </summary>
-            <ol className="mt-2 divide-y divide-slate-700">
-              {Array.from(stars.values()).map(({ fixture, choice, price, rank }) => (
-                <li key={fixture.id} className="flex items-center gap-2 py-2">
-                  <span className="font-bold text-amber-300">#{rank}</span>
-                  <span className="min-w-0 flex-1">
-                    {fixture.home_team} v {fixture.away_team}
-                    <span className="block text-[10px] text-slate-400">{fixture.league_name}</span>
-                  </span>
-                  <span className="shrink-0 font-semibold text-white">
-                    {choice === 'Yes' ? 'BTTS Yes' : choice}
-                    {price && ' · ' + price.toFixed(2)}
-                  </span>
-                </li>
-              ))}
-            </ol>
-            <p className="mt-2 text-slate-400">
-              Ranked by saved odds and recent form when available. Use Refresh BSD to update.
-            </p>
-          </details>
           <SelectionsDisplay
             stars={stars}
             week={week}
