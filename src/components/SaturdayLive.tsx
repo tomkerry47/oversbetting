@@ -61,6 +61,12 @@ export function SaturdayLive({
   const visible = rows
     .map((row) => ({ ...row, legs: row.legs.filter((p) => filter === 'All' || p.market === filter) }))
     .filter((r) => r.legs.length);
+  const ordered = visible.map(row => {
+    const states = row.legs.map(p => progress(p, row.fixture, row.live?.status));
+    if (states.every(state => state === 'Won')) return { row, order: 2 };
+    if (states.every(state => ['Won', 'Winning', 'Landed'].includes(state))) return { row, order: 1 };
+    return { row, order: 0 };
+  }).sort((a, b) => a.order - b.order);
   return (
     <div className="space-y-3">
       <button className="text-emerald-300 font-semibold text-sm" onClick={() => set('All')}>
@@ -128,7 +134,7 @@ export function SaturdayLive({
           </div>
         ))}
       </details>
-      {visible.map((row) => (
+      {ordered.map(({ row }) => (
         <div key={row.fixture.id}>{card(row)}</div>
       ))}
       {!visible.length && <p>No picks yet.</p>}
