@@ -6,6 +6,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import LiveMatchClock from '@/components/LiveMatchClock';
 import { applyScoreFrame, scoreStreamIds, mergeBsdLiveEvent } from '@/lib/bsd-live-client';
 
+const goalTargets = { 'O2.5': 24, BTTS: 16 } as const;
+
 async function fetchLiveStage(url: string) {
   const response = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(60000) });
   const body = await response.json();
@@ -299,7 +301,21 @@ export default function LivePage() {
     Number(row.fixture.home_score || 0) + Number(row.fixture.away_score || 0) < 3 && isFinishedMatch(row)
   );
   const won = data.matches.filter((row: any) => Number(row.fixture.home_score || 0) + Number(row.fixture.away_score || 0) >= 3);
-  const percentage = Math.min(100, (Number(data.goals || 0) / 24) * 100);
+  const goalProgress = { 'O2.5': 0, BTTS: 0 };
+  for (const row of data.matches) {
+    const home = Number(row.fixture.home_score ?? 0);
+    const away = Number(row.fixture.away_score ?? 0);
+    const oversGoals = Math.min(3, home + away);
+    const bttsGoals = Number(home > 0) + Number(away > 0);
+    if (row.legs) {
+      for (const leg of row.legs) {
+        if (leg.market === 'O2.5') goalProgress['O2.5'] += oversGoals;
+        if (leg.market === 'BTTS') goalProgress.BTTS += bttsGoals;
+      }
+    } else {
+      goalProgress['O2.5'] += oversGoals;
+    }
+  }
 
   return (
     <main className="mx-auto max-w-2xl space-y-5 px-0 py-5 pb-24">
@@ -337,9 +353,26 @@ export default function LivePage() {
               <span className={scoresRefreshing ? 'animate-spin' : ''}>↻</span>
             </button>
           </div>
-          {!data.week?.special_bets?.length && <div className="text-3xl font-black text-emerald-400">{data.goals || 0}<span className="text-lg text-slate-400">/24</span></div>}
         </div>
-        {!data.week?.special_bets?.length && <div className="mt-3 h-2.5 rounded-full bg-slate-700 overflow-hidden"><div className="h-full bg-emerald-400 transition-all" style={{ width: `${percentage}%` }} /></div>}
+        <div className="mt-3 grid grid-cols-2 gap-4">
+          {(['O2.5', 'BTTS'] as const).map(market => {
+            const target = goalTargets[market];
+            const scored = Math.min(target, goalProgress[market]);
+            const needed = target - scored;
+            return (
+              <div key={market}>
+                <div className="flex items-baseline justify-between gap-2">
+                  <span className="text-sm font-bold text-white">{market}</span>
+                  <span className="text-xl font-black text-emerald-400">{scored}<span className="text-sm text-slate-400">/{target}</span></span>
+                </div>
+                <div className="my-1 h-2 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label={`${market} goals`} aria-valuemin={0} aria-valuemax={target} aria-valuenow={scored}>
+                  <div className="h-full bg-emerald-400 transition-all" style={{ width: `${scored / target * 100}%` }} />
+                </div>
+                <p className="text-xs text-slate-300">{needed} {needed === 1 ? 'goal' : 'goals'} needed</p>
+              </div>
+            );
+          })}
+        </div>
         {refreshing && <div className="mt-2" role="status" aria-live="polite">
           <div className="flex justify-between gap-2 text-xs text-slate-400"><span>{refreshProgress.message}</span><span>{refreshProgress.percent}%</span></div>
           <div className="mt-1 h-1 overflow-hidden rounded-full bg-slate-700" role="progressbar" aria-label="Live refresh progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={refreshProgress.percent}>
