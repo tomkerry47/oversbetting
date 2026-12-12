@@ -4,6 +4,7 @@ import {LegList,SaturdayLive,liveDetail} from '@/components/SaturdayLive';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import LiveMatchClock from '@/components/LiveMatchClock';
+import PendingFines from '@/components/PendingFines';
 import { applyScoreFrame, scoreStreamIds, mergeBsdLiveEvent } from '@/lib/bsd-live-client';
 
 const goalTargets = { 'O2.5': 24, BTTS: 16 } as const;
@@ -380,6 +381,7 @@ export default function LivePage() {
           </div>
         </div>}
       </section>
+      {!loading && data.matches.length > 0 && data.week?.status !== 'completed' && <PendingFines rows={data.matches} />}
       {error && <div className="rounded-xl border border-red-700 bg-red-950/40 p-3 text-sm text-red-200">{error}</div>}
       {loading ? <div className="text-center text-slate-400 py-12">Loading live matches…</div> : data.week?.special_bets?.length ? <SaturdayLive key={data.week.id} week={data.week} rows={data.matches} card={row=><MatchCard row={row}/>}/> : (
         <>
