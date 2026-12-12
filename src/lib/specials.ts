@@ -86,6 +86,31 @@ export function slip(w: Week, b: Bet) {
     amount == null ? 'Return unpriced' : (settled ? 'Return' : 'Potential return') + ' £' + amount.toFixed(2),
   ].join('\n');
 }
+
+type FixtureLeague = Pick<Fixture, 'id' | 'league_name'>;
+const copyHeadings = {
+  'O2.5': 'Overs 2.5',
+  Result: 'Result',
+  BTTS: 'Both Teams to Score',
+};
+
+export function copyBets(bets: Bet[], fixtures: FixtureLeague[]) {
+  const leagues = new Map(fixtures.map((fixture) => [fixture.id, fixture.league_name]));
+  return (['O2.5', 'Result', 'BTTS'] as const)
+    .flatMap((market) => bets.filter((bet) => bet.market === market && bet.picks.length))
+    .map((bet) => [
+      copyHeadings[bet.market],
+      ...bet.picks.map((pick) => {
+        const fixture = pick.home + ' vs ' + pick.away;
+        const selection = bet.market === 'Result'
+          ? (pick.choice === 'Draw' ? fixture + ' - Draw' : label(pick))
+          : fixture;
+        const league = leagues.get(pick.id);
+        return league ? selection + ' - (' + league + ')' : selection;
+      }),
+    ].join('\n'))
+    .join('\n\n');
+}
 export function progress(p: PickLeg, f: Fixture, liveStatus?: string) {
   const status = String(liveStatus || f.match_status)
     .toLowerCase()

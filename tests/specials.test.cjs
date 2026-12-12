@@ -13,7 +13,7 @@ function load(name, imports = {}) {
   return exports;
 }
 const specials = load('lib/specials', { './odds': load('lib/odds') });
-const { progress, payout, slip } = specials;
+const { progress, payout, slip, copyBets } = specials;
 const home = { choice: 'Home', player: 'Kezza', id: 1, home: 'Leeds', away: 'Hull', price: 2 };
 const draw = { ...home, choice: 'Draw', id: 2, price: 3 };
 const bet = { market: 'Result', suffix: 1, picks: [home, draw], stake: 5 };
@@ -31,6 +31,30 @@ test('slip identifies exact outcome and saved return', () => {
   const text = slip({ week_number: 12, target_date: '2026-12-12', target_kickoff_time: '15:00' }, bet);
   for (const expected of ['12.1', 'Leeds v Hull — Leeds', '— Draw', '£30.00'])
     assert.ok(text.includes(expected));
+});
+test('special bet copy lists fixture leagues and identifies the selected result', () => {
+  const fixtures = [
+    { id: 1, league_name: 'Premier League' },
+    { id: 2, league_name: 'Championship' },
+  ];
+  const result = {
+    ...bet,
+    picks: [home, { ...home, choice: 'Away', id: 2 }, { ...draw, id: 3 }],
+  };
+  const btts = { ...bet, market: 'BTTS', picks: [{ ...home, choice: 'Yes' }] };
+  const overs = { ...bet, market: 'O2.5', picks: [{ ...home, choice: 'Over 2.5' }] };
+  assert.equal(copyBets([btts, result, overs], fixtures), [
+    'Overs 2.5',
+    'Leeds vs Hull - (Premier League)',
+    '',
+    'Result',
+    'Leeds - (Premier League)',
+    'Hull - (Championship)',
+    'Leeds vs Hull - Draw',
+    '',
+    'Both Teams to Score',
+    'Leeds vs Hull - (Premier League)',
+  ].join('\n'));
 });
 test('placed odds, void legs, refunds, losses and unpriced winners', () => {
   assert.equal(payout({ ...bet, placed: 7 }).amount, 35);

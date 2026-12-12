@@ -152,11 +152,21 @@ export async function GET(request: NextRequest) {
         .eq('week_id', parseInt(weekId));
 
       const normalizedWeek = normalizeWeek(week);
+      const specialFixtureIds = Array.from(new Set(
+        (normalizedWeek?.special_bets || []).flatMap((bet) => bet.picks.map((pick) => pick.id)),
+      ));
+      const { data: specialFixtures, error: fixtureError } = specialFixtureIds.length
+        ? await supabase.from('fixtures').select('id, league_name')
+          .eq('week_id', parseInt(weekId)).in('id', specialFixtureIds)
+        : { data: [], error: null };
+      if (fixtureError) throw fixtureError;
+
       return NextResponse.json({
         week: normalizedWeek
           ? addGoalSummary(normalizedWeek, selections || [])
           : null,
         selections,
+        specialFixtures,
         fines,
       });
     }

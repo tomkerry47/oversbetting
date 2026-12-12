@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import { Fine, PLAYERS } from '@/types';
+import FineRules from '@/components/FineRules';
 
 interface FineSummary {
   total: number;
@@ -106,9 +107,7 @@ export default function FinesPage() {
               </div>
             )}
           </div>
-          <p className="text-slate-400 text-xs">
-            0-0 = £5 • 1 goal = £2 • Both 0-0 = £20
-          </p>
+          <div className="text-slate-400"><FineRules /></div>
         </div>
       </div>
 

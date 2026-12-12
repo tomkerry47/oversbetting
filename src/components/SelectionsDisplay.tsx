@@ -1,7 +1,7 @@
 'use client';
 
 import { MAX_SELECTIONS_PER_PLAYER, Selection, PLAYERS, Week } from '@/types';
-import { Bet, Market, SpecialStars, label, line, payout, slip } from '@/lib/specials';
+import { Bet, Market, SpecialStars, label, line, payout, copyBets, overs } from '@/lib/specials';
 import { formatSelectionsForCopy } from '@/lib/utils';
 import { calculateAverageOver25Odds, calculateGroupBet, DEFAULT_BET_STAKE } from '@/lib/odds';
 import { FixtureDetails, FixtureInsights, predictionFor } from '@/components/FixtureSelector';
@@ -142,7 +142,9 @@ export default function SelectionsDisplay({ selections, week, bet, stars }: Sele
             </p>
           </div>
         </div>
-        <button onClick={()=>handleCopy(bet ? slip(week,bet) : formatSelectionsForCopy(selections,week))} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-700/60 px-2.5 py-2 text-xs font-semibold text-slate-200 transition hover:border-slate-500 hover:bg-slate-700 active:scale-[.97]" aria-live="polite">
+        <button onClick={() => handleCopy(bet || week.special_bets?.length
+          ? copyBets([bet ?? overs(selections)], selections.flatMap((s) => s.fixture ? [s.fixture] : []))
+          : formatSelectionsForCopy(selections, week))} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-slate-600 bg-slate-700/60 px-2.5 py-2 text-xs font-semibold text-slate-200 transition hover:border-slate-500 hover:bg-slate-700 active:scale-[.97]" aria-live="polite">
           <svg viewBox="0 0 24 24" aria-hidden="true" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2"><rect x="8" y="8" width="11" height="11" rx="2" /><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2" /></svg>
           {copied ? 'Copied' : 'Copy'}
         </button>

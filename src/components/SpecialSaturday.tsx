@@ -1,8 +1,9 @@
 'use client';
 import { useMemo, useRef, useState, ReactNode } from 'react';
 import { Week, Selection, Fixture, PLAYERS, Fine } from '@/types';
-import { topSpecialPicks, Bet, Market, overs, slip, payout, title } from '@/lib/specials';
+import { topSpecialPicks, Bet, Market, overs, slip, copyBets, payout, title } from '@/lib/specials';
 import FixtureSelector from './FixtureSelector';
+import FineRules from './FineRules';
 import SelectionsDisplay from './SelectionsDisplay';
 import { roundKickoff } from '@/lib/utils';
 
@@ -32,14 +33,16 @@ function Copy({ text, children }: { text: string; children: ReactNode }) {
 export function BetSlips({
   week,
   selections,
+  specialFixtures,
   fines,
 }: {
   week: Week;
   selections: Selection[];
+  specialFixtures: Pick<Fixture, 'id' | 'league_name'>[];
   fines?: Fine[];
 }) {
   const bets = [overs(selections), ...(week.special_bets || [])].filter((b) => b.picks.length);
-  const all = bets.map((b) => slip(week, b)).join('\n\n');
+  const fixtures = [...specialFixtures, ...selections.flatMap((s) => s.fixture ? [s.fixture] : [])];
   const finished = bets.every((b) => payout(b).settled && payout(b).amount != null);
   const total = bets.reduce((n, b) => n + b.stake, 0);
   const returns = bets.reduce((n, b) => n + (payout(b).amount || 0), 0);
@@ -78,12 +81,12 @@ export function BetSlips({
             {title(week, b)} · {payout(b).status} · £{b.stake}
           </summary>
           <pre className="whitespace-pre-wrap font-sans leading-6 my-2">{slip(week, b)}</pre>
-          <Copy text={slip(week, b)}>Copy {b.market}</Copy>
+          <Copy text={copyBets([b], fixtures)}>Copy {b.market}</Copy>
         </details>
       ))}
       {!!bets.length && (
         <div className="flex gap-2">
-          <Copy text={all}>Copy all bets</Copy>
+          <Copy text={copyBets(bets, fixtures)}>Copy all bets</Copy>
           {fines && <Copy text={summary}>Copy results</Copy>}
         </div>
       )}
@@ -101,70 +104,70 @@ function BetControls({
 }) {
   const confirmRemoval = useRef<HTMLDialogElement>(null);
   const odds = payout(bet).odds;
+  if (bet.picks.length) {
+    return (
+      <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+        {bet.placed ? (
+          <>
+            <span>Placed @ {bet.placed}</span>
+            <button className={button} disabled={busy} onClick={() => save({ action: 'unplace' })}>
+              Unlock bet
+            </button>
+          </>
+        ) : (
+          <>
+            <span>{odds ? 'Combined odds · ' + odds.toFixed(2) : 'Odds unavailable · Refresh BSD'}</span>
+            <button className={button} disabled={busy || !odds} onClick={() => save({ action: 'place' })}>
+              Confirm placed · {bet.picks.length} legs
+            </button>
+          </>
+        )}
+      </div>
+    );
+  }
+
   return (
     <details className="text-xs text-slate-400">
       <summary className="cursor-pointer py-1 text-slate-300">
-        {bet.placed ? 'Placed @ ' + bet.placed : 'Manage ' + bet.market + ' bet · £' + bet.stake}
+        Manage {bet.market} bet · £{bet.stake}
       </summary>
-      {bet.picks.length > 0 ? (
-        <div className="flex flex-wrap gap-2 items-center">
-          {bet.placed ? (
-            <>
-              <span>Placed @ {bet.placed}</span>
-              <button className={button} disabled={busy} onClick={() => save({ action: 'unplace' })}>
-                Unlock bet
-              </button>
-            </>
-          ) : (
-            <>
-              <span>{odds ? 'Combined odds · ' + odds.toFixed(2) : 'Odds unavailable · Refresh BSD'}</span>
-              <button className={button} disabled={busy || !odds} onClick={() => save({ action: 'place' })}>
-                Confirm placed · {bet.picks.length} legs
-              </button>
-            </>
-          )}
-        </div>
-      ) : (
-        <>
+      <button
+        type="button"
+        className="mt-2 rounded-lg border border-rose-400/40 px-3 py-2 font-semibold text-rose-300"
+        disabled={busy}
+        onClick={() => confirmRemoval.current?.showModal()}
+      >
+        Remove empty round
+      </button>
+      <dialog
+        ref={confirmRemoval}
+        aria-labelledby="remove-round-title"
+        aria-describedby="remove-round-description"
+        className="m-auto w-80 max-w-[90vw] rounded-2xl border border-slate-600 bg-slate-800 p-5 text-white shadow-xl backdrop:bg-black/70"
+      >
+        <h3 id="remove-round-title" className="text-base font-bold">
+          Remove the {bet.market} round?
+        </h3>
+        <p id="remove-round-description" className="mt-2 text-sm text-slate-300">
+          Only this empty round will be removed. Your other bets and fixtures will stay in place.
+        </p>
+        <div className="mt-5 grid grid-cols-2 gap-2">
+          <button type="button" className={button} onClick={() => confirmRemoval.current?.close()}>
+            Cancel
+          </button>
           <button
             type="button"
-            className="mt-2 rounded-lg border border-rose-400/40 px-3 py-2 font-semibold text-rose-300"
+            className="btn-danger"
             disabled={busy}
-            onClick={() => confirmRemoval.current?.showModal()}
+            onClick={() => {
+              confirmRemoval.current?.close();
+              void save({ action: 'remove' });
+            }}
           >
-            Remove empty round
+            Confirm
           </button>
-          <dialog
-            ref={confirmRemoval}
-            aria-labelledby="remove-round-title"
-            aria-describedby="remove-round-description"
-            className="m-auto w-80 max-w-[90vw] rounded-2xl border border-slate-600 bg-slate-800 p-5 text-white shadow-xl backdrop:bg-black/70"
-          >
-            <h3 id="remove-round-title" className="text-base font-bold">
-              Remove the {bet.market} round?
-            </h3>
-            <p id="remove-round-description" className="mt-2 text-sm text-slate-300">
-              Only this empty round will be removed. Your other bets and fixtures will stay in place.
-            </p>
-            <div className="mt-5 grid grid-cols-2 gap-2">
-              <button type="button" className={button} onClick={() => confirmRemoval.current?.close()}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="btn-danger"
-                disabled={busy}
-                onClick={() => {
-                  confirmRemoval.current?.close();
-                  void save({ action: 'remove' });
-                }}
-              >
-                Confirm
-              </button>
-            </div>
-          </dialog>
-        </>
-      )}
+        </div>
+      </dialog>
     </details>
   );
 }
@@ -329,12 +332,7 @@ export default function SpecialSaturday({
             <div className="flex flex-wrap items-center justify-between gap-2">
               {bet && open && <BetControls key={bet.market} bet={bet} save={save} busy={busy} />}
               {hasPicks && (
-                <Copy
-                  text={allBets
-                    .filter((b) => b.picks.length)
-                    .map((b) => slip(week, b))
-                    .join('\n\n')}
-                >
+                <Copy text={copyBets(allBets, fixtures)}>
                   Copy all bets
                 </Copy>
               )}
@@ -342,10 +340,7 @@ export default function SpecialSaturday({
           )}
           <details className="text-xs text-slate-300">
             <summary className="cursor-pointer">Fine rules · No cap</summary>
-            <p>Result — wrong by one goal £2, two or more £5. A backed team drawing is free.</p>
-            <p>
-              BTTS — 0–0 £5, 2–0 or worse to nil £2. Two £5 fines in one bet become £20. Void picks are free.
-            </p>
+            <FineRules />
           </details>
         </section>
       )}

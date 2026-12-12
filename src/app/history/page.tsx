@@ -3,7 +3,7 @@ import {payout} from '@/lib/specials';
 import {BetSlips} from '@/components/SpecialSaturday';
 
 import { useState, useEffect } from 'react';
-import { Week, Selection, Fine, PLAYERS } from '@/types';
+import { Week, Selection, Fixture, Fine, PLAYERS } from '@/types';
 import { formatKickoffTimeLabel, formatRoundLabel } from '@/lib/utils';
 import { DEFAULT_BET_STAKE } from '@/lib/odds';
 
@@ -35,7 +35,7 @@ export default function HistoryPage() {
   const [weeks, setWeeks] = useState<HistoryWeek[]>([]);
   const [expandedWeek, setExpandedWeek] = useState<number | null>(null);
   const [weekData, setWeekData] = useState<
-    Record<number, { selections: Selection[]; fines: Fine[] }>
+    Record<number, { selections: Selection[]; fines: Fine[]; specialFixtures: Pick<Fixture, 'id' | 'league_name'>[] }>
   >({});
   const [loading, setLoading] = useState(true);
   const [loadingWeek, setLoadingWeek] = useState<number | null>(null);
@@ -101,6 +101,7 @@ export default function HistoryPage() {
         ...prev,
         [weekId]: {
           selections: data.selections || [],
+          specialFixtures: data.specialFixtures || [],
           fines: data.fines || [],
         },
       }));
@@ -131,10 +132,15 @@ export default function HistoryPage() {
         {
           const dataRes = await fetch(`/api/history?week_id=${weekId}`);
           const data = await dataRes.json();
+          if (!dataRes.ok) {
+            setCheckError(data.error || 'Failed to reload week details');
+            return;
+          }
           setWeekData((prev) => ({
             ...prev,
             [weekId]: {
               selections: data.selections || [],
+              specialFixtures: data.specialFixtures || [],
               fines: data.fines || [],
             },
           }));
@@ -370,7 +376,7 @@ export default function HistoryPage() {
 
                 {isExpanded && data && (
                   <div className="mt-3 pt-3 border-t border-slate-700 space-y-2">
-                    {!!week.special_bets?.length && <BetSlips week={week} selections={data.selections} fines={data.fines}/>}
+                    {!!week.special_bets?.length && <BetSlips week={week} selections={data.selections} specialFixtures={data.specialFixtures} fines={data.fines}/>}
                     {PLAYERS.map((player) => {
                       const playerSelections = data.selections.filter(
                         (s) => s.player_name === player
