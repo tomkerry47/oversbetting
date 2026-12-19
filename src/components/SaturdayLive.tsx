@@ -49,10 +49,11 @@ export function SaturdayLive({
   const legs = rows.flatMap((row) =>
     row.legs.map((p) => ({ ...p, state: progress(p, row.fixture, row.live?.status) })),
   );
-  const bets: Bet[] = [
+  const configured: Bet[] = [
     { market: 'O2.5', stake: DEFAULT_BET_STAKE, suffix: 0, picks: [] },
     ...(week.special_bets || []),
   ];
+  const bets = configured.filter(b => legs.some(p => p.market === b.market));
   const filtered = legs.filter((p) => filter === 'All' || p.market === filter);
   const failed = new Set(legs.filter((p) => p.state === 'Lost').map((p) => p.market));
   const needs = filtered
@@ -72,7 +73,7 @@ export function SaturdayLive({
       <button className="text-emerald-300 font-semibold text-sm" onClick={() => set('All')}>
         All bets · {rows.length} matches
       </button>
-      <div className="grid grid-cols-3 gap-2">
+      <div className="grid grid-flow-col auto-cols-fr gap-2">
         {bets.map((b) => {
           const picks = legs.filter((p) => p.market === b.market);
           const won = picks.filter((p) => ['Won', 'Landed', 'Winning'].includes(p.state)).length;

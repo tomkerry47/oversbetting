@@ -309,6 +309,7 @@ export default function LivePage() {
       (finished ? lost : active).push(row);
     }
   }
+  const markets = new Set<string>();
   const goalProgress = { 'O2.5': 0, BTTS: 0 };
   for (const row of data.matches) {
     const home = Number(row.fixture.home_score ?? 0);
@@ -317,10 +318,12 @@ export default function LivePage() {
     const bttsGoals = Number(home > 0) + Number(away > 0);
     if (row.legs) {
       for (const leg of row.legs) {
+        markets.add(leg.market);
         if (leg.market === 'O2.5') goalProgress['O2.5'] += oversGoals;
         if (leg.market === 'BTTS') goalProgress.BTTS += bttsGoals;
       }
     } else {
+      markets.add('O2.5');
       goalProgress['O2.5'] += oversGoals;
     }
   }
@@ -362,8 +365,8 @@ export default function LivePage() {
             </button>
           </div>
         </div>
-        <div className="mt-3 grid grid-cols-2 gap-4">
-          {(['O2.5', 'BTTS'] as const).map(market => {
+        <div className="grid grid-flow-col auto-cols-fr gap-4 empty:hidden mt-3">
+          {(['O2.5', 'BTTS'] as const).filter(market => markets.has(market)).map(market => {
             const target = goalTargets[market];
             const scored = Math.min(target, goalProgress[market]);
             const needed = target - scored;

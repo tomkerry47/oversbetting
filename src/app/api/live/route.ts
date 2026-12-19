@@ -138,13 +138,15 @@ export async function GET(request: Request) {
         if (due) {
           const [result] = await fetchFixtureResults([fixture.provider_fixture_id || fixture.api_fixture_id]).catch(() => []);
           if (result) {
+            const {short, long} = result.fixture.status;
+            const status = short === 'LIVE' && /^(2nd|second)[ -]?half$/i.test(long) ? '2ndhalf' : short;
             live = {
               homeScore: result.goals.home, awayScore: result.goals.away,
-              status: result.fixture.status.short,
+              status,
             };
             await supabase.from('fixtures').update({
               home_score: result.goals.home, away_score: result.goals.away,
-              match_status: result.fixture.status.short,
+              match_status: status,
               live_updated_at: new Date().toISOString(),
             }).eq('id', fixture.id);
           }

@@ -472,7 +472,7 @@ export async function fetchFixtureResults(fixtureIds: number[], parallel = false
               short: event.status?.type === 'finished' ? 'FT' : 
                      event.status?.type === 'inprogress' ? 'LIVE' : 'NS',
               long: event.status?.type === 'finished' ? 'Match Finished' : 
-                    event.status?.type === 'inprogress' ? 'In Progress' : 'Not Started',
+                    event.status?.type === 'inprogress' ? (event.status?.description || 'In Progress') : 'Not Started',
             },
           },
           league: {

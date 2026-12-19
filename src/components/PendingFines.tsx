@@ -3,15 +3,12 @@ import type { Fixture, PlayerName } from '@/types';
 
 type FineRow = {
   fixture: Fixture;
-  live?: { status?: string } | null;
+  live?: { status?: string; period?: number | null } | null;
   player_name: PlayerName;
   legs?: (PickLeg & { market: Bet['market'] })[];
 };
 
-const scoredStatuses = new Set([
-  'live', 'inprogress', '1h', '2h', '1sthalf', '2ndhalf', 'firsthalf', 'secondhalf',
-  'ht', 'halftime', 'paused', 'ft', 'finished', 'ended',
-]);
+const afterHalfTime = new Set(['2h', '2ndhalf', 'secondhalf', 'ft', 'finished', 'ended']);
 const extraTimeStatuses = new Set(['aet', 'pen', 'extratime', 'penalties']);
 
 export default function PendingFines({ rows }: { rows: FineRow[] }) {
@@ -21,13 +18,18 @@ export default function PendingFines({ rows }: { rows: FineRow[] }) {
     charges: { amount: number; score: string }[];
   }>();
 
+  let eligible = false;
   for (const row of rows) {
     const fixture = row.fixture;
-    const status = String(row.live?.status || fixture.match_status).toLowerCase().replace(/[ _]/g, '');
+    const status = String(row.live?.status || fixture.match_status).toLowerCase().replace(/[ _-]/g, '');
     const extraTime = extraTimeStatuses.has(status) || extraTimeStatuses.has(fixture.match_status.toLowerCase());
     const home = fixture.home_score;
     const away = fixture.away_score;
-    if ((!scoredStatuses.has(status) && !extraTime) || home == null || away == null) continue;
+    // A minute over 45 can still be first-half stoppage time.
+    const secondPeriod = (status === 'live' || status === 'inprogress') && row.live?.period === 2;
+    if (!afterHalfTime.has(status) && !secondPeriod && !extraTime) continue;
+    if (home == null || away == null) continue;
+    eligible = true;
 
     const legs = row.legs ?? [{ player: row.player_name, market: 'O2.5', choice: 'Over 2.5' } as const];
     const margin = Math.abs(home - away);
@@ -50,6 +52,8 @@ export default function PendingFines({ rows }: { rows: FineRow[] }) {
     }
   }
 
+  if (!eligible) return null;
+
   const fines = Array.from(penalties.values(), group => {
     const severe = group.charges.filter(charge => charge.amount === 5).length;
     const double = group.market === 'O2.5' ? severe >= 2 : severe === 2;
@@ -64,7 +68,7 @@ export default function PendingFines({ rows }: { rows: FineRow[] }) {
   return (
     <details className="card text-sm">
       <summary className="cursor-pointer font-bold text-white">Pending fines · £{total.toFixed(2)}</summary>
-      <p className="mb-2 mt-2 text-xs text-slate-400">Estimated for this round at the current scores.</p>
+      <p className="mb-2 mt-2 text-xs text-slate-400">Estimates include each match from the start of its second half.</p>
       {fines.length ? (
         <ul className="divide-y divide-slate-700">
           {fines.map(fine => (
